@@ -289,14 +289,18 @@ def _wetterblock(c: Leinwand, s: Seite, M: int, y: float) -> float:
     if heute:
         c.text(x2, y + 60, f"max. {grad(t.tmax)}", 26, False, DUNKEL)
     c.text(x2, y + 98, f"min. {grad(t.tmin)}", 26, False, DUNKEL)
-    c.text(x, y + 144, c.kuerzen(t.text or "–", c.w - M - x, 30, True), 30, True)
+    text, g = t.text or "–", 30
+    while g > 22 and c.breite(text, g, True) > c.w - M - x:
+        g -= 2
+    c.text(x, y + 144, c.kuerzen(text, c.w - M - x, g, True), g, True)
     details = []
     if t.regen >= 0.1:
         details.append(("noch " if t.rest else "") + f"{zahl(t.regen, 1 if t.regen < 10 else 0)} mm")
-    if t.regen_wkt is not None and t.regen_wkt >= 20:
-        details.append(f"Regenrisiko {t.regen_wkt} %")
-    if not details and t.stunden:
+    elif t.stunden:
         details.append("trocken")
+    # Regenrisiko nur, wenn wenig Regen erwartet wird (sonst sagt die Menge mehr)
+    if t.regen_wkt is not None and t.regen_wkt >= 20 and t.regen < 1.0:
+        details.append(f"Regenrisiko {t.regen_wkt} %")
     c.text(x, y + 178, c.kuerzen(" · ".join(details), c.w - x - M, 24), 24, False, DUNKEL)
     return y + 196
 
@@ -439,7 +443,8 @@ def _verlauf(c: Leinwand, x0: float, y0: float, x1: float, y1: float,
     """Meteogramm: Temperaturkurve (Achse links, °C) ueber Niederschlagsbalken (Achse rechts, mm),
     Nachtstunden grau hinterlegt, Wettersymbole alle 4 h, Zeitachse alle 6 h."""
     ende = start + timedelta(hours=stunden)
-    pkt = [(h, sym, hell) for h, sym, hell in daten if start <= h.t < ende]
+    # Temperatur gilt zum Zeitpunkt, Niederschlag fuer die Stunde davor (Bright Sky)
+    pkt = [(h, sym, hell) for h, sym, hell in daten if start <= h.t <= ende]
     if len(pkt) < 6:
         c.text(x0, y0 + 50, "Keine Vorhersage", 28, False, MITTEL)
         return
@@ -487,9 +492,10 @@ def _verlauf(c: Leinwand, x0: float, y0: float, x1: float, y1: float,
         v += schritt
 
     # --- Niederschlag (rechts): Balken hinter der Kurve
-    mm = [(h.t, h.regen) for h, _, _ in pkt]
-    mm_max = max(v for _, v in mm)
-    oben_mm = 1.0 if mm_max <= 1 else 2.0 if mm_max <= 2 else float(math.ceil(mm_max / 2) * 2)
+    mm = [(h.t, h.regen) for h, _, _ in pkt if h.t > start]
+    mm_max = max((v for _, v in mm), default=0.0)
+    # mindestens 2 mm/h (ab da "kraeftig"), damit leichter Regen auch klein aussieht
+    oben_mm = 2.0 if mm_max <= 2 else float(math.ceil(mm_max / 2) * 2)
     for k in range(3):
         wert = oben_mm * k / 2
         yy = p_y1 - (p_y1 - p_y0) * k / 2
@@ -499,12 +505,12 @@ def _verlauf(c: Leinwand, x0: float, y0: float, x1: float, y1: float,
         if v < 0.05:
             continue
         hoehe = max(2.0, min(v, oben_mm) / oben_mm * (p_y1 - p_y0))
-        c.rechteck(X(t) + 1, p_y1 - hoehe, X(t) + sx - 1, p_y1, HELL)
+        c.rechteck(X(t) - sx + 1, p_y1 - hoehe, X(t) - 1, p_y1, HELL)
     c.linie(px0, p_y1, px1, p_y1, MITTEL, 1)
     c.linie(px1, p_y0, px1, p_y1, BLASS, 1)
 
     # --- Temperaturkurve mit weissem Rand (bleibt ueber den Balken lesbar)
-    linie = [((X(t) + sx / 2) * S, Y(v) * S) for t, v in temps]
+    linie = [(X(t) * S, Y(v) * S) for t, v in temps]
     c.d.line(linie, fill=WEISS, width=7 * S, joint="curve")
     c.d.line(linie, fill=SCHWARZ, width=3 * S, joint="curve")
     imax = max(range(len(temps)), key=lambda i: temps[i][1])
@@ -512,7 +518,7 @@ def _verlauf(c: Leinwand, x0: float, y0: float, x1: float, y1: float,
     for i, ueber in ((imax, True), (imin, False)):
         if i == imin and temps[imin][1] == temps[imax][1]:
             break
-        x = min(max(X(temps[i][0]) + sx / 2, px0 + 16), px1 - 16)
+        x = min(max(X(temps[i][0]), px0 + 16), px1 - 16)
         yy = Y(temps[i][1]) - 10 if ueber else Y(temps[i][1]) + 26
         if not ueber and yy > p_y1 - 4:
             # unten kein Platz: neben den Tiefpunkt statt auf die Kurve
@@ -527,9 +533,9 @@ def _verlauf(c: Leinwand, x0: float, y0: float, x1: float, y1: float,
     # --- Symbole alle 4 Stunden, Zeitachse alle 6 Stunden
     for h, sym, _ in pkt:
         k = int((h.t - start).total_seconds() // 3600)
-        if k % 4 == 1 and k + 2 <= stunden:
-            c.symbol(sym, X(h.t) + sx / 2 - sym_h / 2, y0, sym_h)
-        if h.t.hour % 6 == 0 and k > 0:
+        if k % 4 == 2 and k + 2 <= stunden:
+            c.symbol(sym, X(h.t) - sym_h / 2, y0, sym_h)
+        if h.t.hour % 6 == 0 and 0 < k < stunden:
             if h.t.hour == 0:
                 c.text(X(h.t), y1 - 4, wochentag_kurz(h.t.date()), 17, True, DUNKEL, "ms")
             else:
@@ -565,7 +571,8 @@ def nachtseite(s: Seite, w: int, h: int, morgen: Seite | None) -> Image.Image:
         c.text(M + 112, y + 86, c.kuerzen(t.text or "", w - M - (M + 112), 26), 26, False, DUNKEL)
         y += 108
         # Frueh am Morgen (Schul- und Arbeitsweg)
-        frueh = [x for x in t.stunden if 6 <= x.t.hour < 9]
+        # Stundenwerte 7-9 Uhr: Niederschlag gilt fuer die Stunde davor -> deckt 6-9 Uhr ab
+        frueh = [x for x in t.stunden if 7 <= x.t.hour <= 9]
         if frueh:
             t7 = next((x for x in frueh if x.t.hour == 7), frueh[0])
             _, text = zusammenfassen(frueh, lambda _: True)
@@ -585,8 +592,8 @@ def nachtseite(s: Seite, w: int, h: int, morgen: Seite | None) -> Image.Image:
                    + (hi.mond_text if hi.mond_text[0].isupper() else f"Mond {hi.mond_text}"), 22, False, DUNKEL)
             y += 32
         planeten = []
-        if s.himmel and s.himmel.abends and not gleich:
-            planeten.append("Planeten heute Abend: " + ", ".join(f"{a} ({b})" for a, b in s.himmel.abends))
+        if s.himmel and s.himmel.spaet and not gleich:
+            planeten.append("Planeten heute Nacht: " + ", ".join(f"{a} ({b})" for a, b in s.himmel.spaet))
         if hi and hi.morgens:
             planeten.append(("morgen früh: " if planeten else "Planeten morgen früh: ")
                             + ", ".join(f"{a} ({b})" for a, b in hi.morgens))

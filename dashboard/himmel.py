@@ -47,6 +47,7 @@ class Himmel:
     ereignisse: list[Ereignis] = field(default_factory=list)
     abends: list[tuple[str, str]] = field(default_factory=list)   # (Planet, Richtung)
     morgens: list[tuple[str, str]] = field(default_factory=list)
+    spaet: list[tuple[str, str]] = field(default_factory=list)    # um 22 Uhr (Nachtseite)
 
     @property
     def planeten_text(self) -> str:
@@ -216,6 +217,7 @@ def berechnen(lat: float, lon: float, start: date, tage: int, cache: Path) -> di
         # morgens 1 h vor Sonnenaufgang (nur wenn das nach 6 Uhr ist)
         if d in unter:
             ergebnis[d].abends = sichtbar(max(unter[d] + timedelta(hours=1), a.replace(hour=18)))
+            ergebnis[d].spaet = sichtbar(max(unter[d] + timedelta(hours=1), a.replace(hour=22)))
         if d in auf and auf[d] - timedelta(hours=1) >= a.replace(hour=6):
             ergebnis[d].morgens = sichtbar(auf[d] - timedelta(hours=1))
     return ergebnis

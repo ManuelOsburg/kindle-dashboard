@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Callable
 
 from sources import STUFE_RANG, Stunde, Warnung
@@ -155,11 +155,27 @@ class Tag:
     basis: list[Stunde] = field(default_factory=list)  # ausgewertete Stunden
 
 
+def _nass_zeit(fenster: list[Stunde], nass: list[Stunde]) -> str:
+    """Uhrzeit des Niederschlags im Fenster, z. B. "ab 16 Uhr", "bis 14 Uhr", "9–13 Uhr";
+    leer, wenn er das ganze Fenster abdeckt. Bright Sky: der Niederschlag eines Stundenwerts
+    gilt fuer die Stunde davor."""
+    von, bis = nass[0].t - timedelta(hours=1), nass[-1].t
+    f_von, f_bis = fenster[0].t - timedelta(hours=1), fenster[-1].t
+    if von <= f_von and bis >= f_bis:
+        return ""
+    if von <= f_von:
+        return f"bis {bis.hour} Uhr"
+    if bis >= f_bis:
+        return f"ab {von.hour} Uhr"
+    return f"{von.hour}–{bis.hour} Uhr"
+
+
 def tag_auswerten(stunden: list[Stunde], datum: date, jetzt: datetime | None,
                   hell: Hell = _hell_standard) -> Tag:
     hs = [h for h in stunden if h.t.date() == datum]
     tag = Tag(datum, hs)
     basis = hs
+    ab = None
     if jetzt is not None and jetzt.date() == datum:
         # heute: nur, was noch kommt (vergangene Nachtstunden interessieren nicht mehr)
         ab = jetzt.replace(minute=0, second=0, microsecond=0)
@@ -173,7 +189,9 @@ def tag_auswerten(stunden: list[Stunde], datum: date, jetzt: datetime | None,
     temps_tag = [h.temp for h in tags if h.temp is not None] or temps
     if temps:
         tag.tmin, tag.tmax = min(temps), max(temps_tag)
-    tag.regen = sum(h.regen for h in basis)
+    # Niederschlag gilt fuer die Stunde vor dem Zeitstempel: heute nur, was noch faellt
+    regen_h = [h for h in basis if not (tag.rest and h.t <= ab)]
+    tag.regen = sum(h.regen for h in regen_h)
     wkt = [h.regen_wkt for h in tags if h.regen_wkt is not None]
     tag.regen_wkt = max(wkt) if wkt else None
     boeen = [h.boeen for h in tags if h.boeen is not None]
@@ -181,6 +199,20 @@ def tag_auswerten(stunden: list[Stunde], datum: date, jetzt: datetime | None,
     # Tagessymbol fuer die helle Tageszeit (Nachtstunden nur, wenn sonst nichts da ist)
     tag.icon, tag.text = zusammenfassen([h for h in tags if hell(h.t)] or tags or basis,
                                         lambda t: True)
+    # Niederschlag von 6 bis 22 Uhr (im Winter auch nach Sonnenuntergang) mit Uhrzeit
+    fenster = [h for h in tags if not (tag.rest and h.t <= ab)]
+    nass = [h for h in fenster if symbol_stunde(h, False) in NASS]
+    if nass and (sum(h.regen for h in nass) >= 0.3 or len(nass) >= 2):
+        zeit = _nass_zeit(fenster, nass)
+        if tag.icon in NASS or "showers" in (tag.icon or ""):
+            if zeit:
+                tag.text = f"{tag.text} {zeit}"
+        elif tag.icon != "thunderstorm":
+            c = Counter(symbol_stunde(h, False) for h in nass)
+            art = max(("snow", "sleet", "hail", "rain"), key=lambda a: (c[a], a != "rain"))
+            regen = " ".join(x for x in (zeit, NAME[art]) if x)
+            tag.text = f"{tag.text}, {regen}" if tag.text else regen
+            tag.icon = "hail" if art == "hail" else f"{art}-showers-day"
     if jetzt is not None and jetzt.date() == datum:
         aktuell = [h for h in hs if h.t <= jetzt]
         if aktuell and aktuell[-1].temp is not None:
