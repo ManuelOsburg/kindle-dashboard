@@ -224,7 +224,8 @@ def tag_auswerten(stunden: list[Stunde], datum: date, jetzt: datetime | None,
             z.icon, _ = zusammenfassen(teil, hell)
             t = [h.temp for h in teil if h.temp is not None]
             z.temp = max(t) if name == "Mittags" and t else (sum(t) / len(t) if t else None)
-            z.regen = sum(h.regen for h in teil)
+            # Niederschlag gilt fuer die Stunde vor dem Zeitstempel
+            z.regen = sum(h.regen for h in hs if von < h.t.hour <= bis)
         tag.zeiten.append(z)
     return tag
 

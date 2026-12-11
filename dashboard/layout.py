@@ -18,6 +18,7 @@ S = 2  # Supersampling
 SCHRIFT = Path(__file__).parent / "fonts"
 SCHWARZ, DUNKEL, MITTEL, HELL, BLASS, WEISS = 0, 68, 119, 170, 221, 255
 NACHT = 238   # Hinterlegung der Nachtstunden im Verlauf
+MIN_SPANNE = 8  # Temperaturachse im Verlauf: mindestens so viele Grad
 STUFE_TEXT = {"minor": "Wetterwarnung", "moderate": "Markantes Wetter",
               "severe": "Unwetterwarnung", "extreme": "Extremes Unwetter"}
 
@@ -220,20 +221,20 @@ def _termintext(t: Termin, tag: date) -> tuple[str, str]:
     return f"{t.beginn:%H:%M}", t.titel
 
 
-def _kopf_himmel(c: Leinwand, s: Seite, rechts: float, y: float) -> None:
-    """Sonne und Mond rechtsbuendig im Kopf."""
+def _himmel_spalte(c: Leinwand, s: Seite, rechts: float, y: float) -> None:
+    """Sonne und Mond rechtsbuendig (rechte Spalte neben der grossen Temperatur)."""
     hi = s.himmel
     if not hi:
         return
     if hi.aufgang and hi.untergang:
         t1 = f"{hi.aufgang:%H:%M} – {hi.untergang:%H:%M}"
-        b = c.text(rechts, y + 30, t1, 22, True, SCHWARZ, "rs")
-        c.symbol("clear-day", rechts - b - 40, y + 4, 34)
+        b = c.text(rechts, y + 32, t1, 24, True, SCHWARZ, "rs")
+        c.symbol("clear-day", rechts - b - 44, y + 4, 38)
         dm = round(hi.aenderung.total_seconds() / 60)
         zusatz = f" · {'+' if dm > 0 else '−'}{abs(dm)} min" if dm else ""
-        c.text(rechts, y + 56, _dauer(hi.tageslaenge) + zusatz, 16, False, DUNKEL, "rs")
-    b = c.text(rechts, y + 88, hi.mond_text, 16, False, DUNKEL, "rs")
-    c.mond(rechts - b - 32, y + 70, 24, hi.mond_winkel)
+        c.text(rechts, y + 62, _dauer(hi.tageslaenge) + zusatz, 18, False, DUNKEL, "rs")
+    b = c.text(rechts, y + 100, hi.mond_text, 18, False, DUNKEL, "rs")
+    c.mond(rechts - b - 36, y + 79, 28, hi.mond_winkel)
 
 
 def _pollen(c: Leinwand, x: float, y: float, pollen: list) -> None:
@@ -252,14 +253,13 @@ def _pollen(c: Leinwand, x: float, y: float, pollen: list) -> None:
 
 
 def _kopf(c: Leinwand, s: Seite, M: int, y: float) -> float:
-    """Titel und Datum in einer Zeile, darunter Feiertag/Ferien; rechts Sonne und Mond.
-    Gibt die Unterkante zurueck."""
+    """Titel und Datum in einer Zeile, darunter Feiertag/Ferien. Gibt die Unterkante zurueck."""
     w = c.w
     wt = WOCHENTAGE[s.datum.weekday()]
     datum = f"{s.datum.day}. {MONATE[s.datum.month - 1]}"
     if s.titel != wt:
         datum = f"{wt}, {datum}"
-    frei = w - 2 * M - 214          # rechts stehen Sonne und Mond
+    frei = w - 2 * M
     tg = 50
     bt = c.breite(s.titel, tg, True)
     dg = 28
@@ -269,8 +269,8 @@ def _kopf(c: Leinwand, s: Seite, M: int, y: float) -> float:
     c.text(M + bt + 16, y + 46, c.kuerzen(datum, frei - bt - 16, dg), dg, False, DUNKEL)
     if s.kalender:
         c.text(M, y + 84, c.kuerzen(s.kalender, frei, 22, True), 22, True, DUNKEL)
-    _kopf_himmel(c, s, w - M, y + 4)
-    return y + 104
+        return y + 104
+    return y + 74
 
 
 def _wetterblock(c: Leinwand, s: Seite, M: int, y: float) -> float:
@@ -278,6 +278,7 @@ def _wetterblock(c: Leinwand, s: Seite, M: int, y: float) -> float:
     t = s.tag
     heute = t.jetzt is not None
     gross = t.jetzt if heute else t.tmax
+    _himmel_spalte(c, s, c.w - M, y + 8)
     if gross is None:   # keine Daten (z. B. jenseits des Vorhersagezeitraums)
         c.text(M, y + 50, "Keine Vorhersage", 36, True, DUNKEL)
         return y + 80
@@ -331,23 +332,38 @@ def _hinweise(c: Leinwand, x: float, y: float, liste: list[tuple[str, bool]], ma
     return zeilen * hoehe + (zeilen - 1) * abstand
 
 
-def _ausblick(c: Leinwand, x0: float, y: float, x1: float, tage: list[Tag]) -> None:
-    """Streifen mit den naechsten Tagen: Wochentag, Symbol, Hoechst-/Tiefstwert, Regen."""
-    sb = (x1 - x0) / len(tage)
-    for i, t in enumerate(tage):
+def _streifen(c: Leinwand, x0: float, y: float, x1: float, felder: list) -> None:
+    """3-Spalten-Streifen unten: je (Ueberschrift, Symbol, Wert, Zusatz, Regen in mm)."""
+    sb = (x1 - x0) / len(felder)
+    for i, (kopf, sym, wert, zusatz, regen) in enumerate(felder):
         x = x0 + i * sb
         if i:
             c.linie(x - 12, y + 8, x - 12, y + 84, BLASS, 1)
-        c.text(x, y + 22, f"{wochentag_kurz(t.datum)} {t.datum.day}.", 20, True, DUNKEL)
-        if t.tmax is None:
+        c.text(x, y + 22, kopf, 20, True, DUNKEL)
+        if wert is None:
             c.text(x, y + 62, "–", 26, True, MITTEL)
             continue
-        c.symbol(t.icon, x - 4, y + 30, 58)
+        c.symbol(sym, x - 4, y + 30, 58)
         tx = x + 64
-        b = c.text(tx, y + 62, grad(t.tmax), 28, True)
-        c.text(tx + b + 4, y + 62, f"/ {grad(t.tmin)}", 22, False, DUNKEL)
-        regen = f"{zahl(t.regen, 1 if t.regen < 10 else 0)} mm" if t.regen >= 0.1 else "trocken"
-        c.text(tx, y + 88, regen, 18, False, DUNKEL)
+        b = c.text(tx, y + 62, wert, 28, True)
+        if zusatz:
+            c.text(tx + b + 4, y + 62, zusatz, 22, False, DUNKEL)
+        c.text(tx, y + 88, f"{zahl(regen, 1 if regen < 10 else 0)} mm" if regen >= 0.1 else "trocken",
+               18, False, DUNKEL)
+
+
+def _ausblick(c: Leinwand, x0: float, y: float, x1: float, tage: list[Tag]) -> None:
+    """Die naechsten Tage: Wochentag, Symbol, Hoechst-/Tiefstwert, Regen."""
+    _streifen(c, x0, y, x1, [(f"{wochentag_kurz(t.datum)} {t.datum.day}.", t.icon,
+                              grad(t.tmax) if t.tmax is not None else None,
+                              f"/ {grad(t.tmin)}", t.regen) for t in tage])
+
+
+def _tageszeiten(c: Leinwand, x0: float, y: float, x1: float, t: Tag) -> None:
+    """Morgens, mittags, abends: Symbol, Temperatur, Regen."""
+    _streifen(c, x0, y, x1, [(f"{z.name} {z.von}–{z.bis}", z.icon,
+                              grad(z.temp) if z.temp is not None else None, "", z.regen)
+                             for z in t.zeiten])
 
 
 def _ereignis_zeit(e) -> str:
@@ -389,9 +405,12 @@ def tagesseite(s: Seite, w: int, h: int) -> Image.Image:
 
     # Unterer Block (von unten nach oben): Fusszeile, Ausblick, Pollen, Anziehen
     unten = h - 50
-    if s.ausblick:
+    if s.ausblick or (s.verlauf is not None and t.zeiten and t.tmax is not None):
         unten -= 100
-        _ausblick(c, M, unten + 4, w - M, s.ausblick)
+        if s.ausblick:
+            _ausblick(c, M, unten + 4, w - M, s.ausblick)
+        else:
+            _tageszeiten(c, M, unten + 4, w - M, t)
         c.linie(M, unten, w - M, unten)
         unten -= 8
     if s.pollen:
@@ -473,6 +492,9 @@ def _verlauf(c: Leinwand, x0: float, y0: float, x1: float, y1: float,
     # --- Temperaturskala (links) mit Gitterlinien
     temps = [(h.t, h.temp) for h, _, _ in pkt if h.temp is not None]
     lo, hi_ = min(v for _, v in temps), max(v for _, v in temps)
+    if hi_ - lo < MIN_SPANNE:   # kleine Schwankungen nicht aufblasen
+        mitte = (lo + hi_) / 2
+        lo, hi_ = mitte - MIN_SPANNE / 2, mitte + MIN_SPANNE / 2
     max_linien = max(2, int((p_y1 - p_y0) // 30))
     for schritt in (1, 2, 5, 10, 20):
         a = math.floor(lo / schritt) * schritt
