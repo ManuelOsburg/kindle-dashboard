@@ -30,6 +30,10 @@ WACH=120       # Sekunden wach nach Druck auf die Ein/Aus-Taste (jede Beruehrung
 MINUTE=3       # Weckzeit: so viele Minuten nach jeder vollen Stunde
 AKKU_WARNUNG=15
 ALT_STUNDEN=3  # Hinweis, wenn das Bild auf dem Server aelter ist (GitHub erneuert nicht)
+RUHE_VON=23    # Nachtruhe (Ortszeit): von RUHE_VON bis RUHE_BIS Uhr nicht aufwachen (Akku);
+RUHE_BIS=5     #   die Nachtseite bleibt so lange stehen. RUHE_VON="" schaltet das ab.
+# Ortszeit fuer die Nachtruhe (POSIX-Angabe, braucht keine Zeitzonen-Dateien): Mitteleuropa
+ZONE="CET-1CEST,M3.5.0,M10.5.0/3"
 
 # Steckt ein USB-Kabel? Gemessen: powerd isCharging springt 0 -> 1, der Akkustatus wechselt
 # von "Discharging" auf "Charging"/"Full".
@@ -109,6 +113,7 @@ wecker_aus() { for r in $RTCS; do echo 0 >"$r/wakealarm" 2>/dev/null; done; }
 QUELLE=$D/bilder
 HOLFEHLER=0
 LETZT_OK=""    # Uhrzeit des letzten erfolgreichen Abrufs (nur im Speicher)
+BILD_ALT=""    # Alter des Serverbildes beim letzten Abruf in Stunden
 
 holen() {
     if [ -z "$SERVER" ]; then
@@ -157,11 +162,16 @@ holen() {
         fi
     done
     HOLFEHLER=$fehler
-    [ $n -gt 0 ] && LETZT_OK=$(date '+%H:%M')
+    if [ $n -gt 0 ]; then
+        LETZT_OK=$(date '+%H:%M')
+        # beim Abruf messen (nicht beim Anzeigen: nachts liegt der letzte Abruf Stunden zurueck)
+        BILD_ALT=$(bild_alter "$BILD/aktuell.png")
+    fi
     log "geholt: $n Bilder, $fehler Fehler (WLAN $ws nach $i s)${meldung:+ - $meldung}"
 }
 
-# Alter des angezeigten Bildes in Stunden (leer, wenn die Dateizeit nicht lesbar ist)
+# Alter eines Bildes in Stunden laut Dateizeit (curl -R: Last-Modified des Servers);
+# leer, wenn die Dateizeit nicht lesbar ist
 bild_alter() {
     m=$(date -r "$1" +%s 2>/dev/null || stat -c %Y "$1" 2>/dev/null)
     [ -n "$m" ] || return
@@ -177,14 +187,34 @@ anzeigen_regulaer() {
     elif [ "$HOLFEHLER" -gt 0 ]; then
         if [ -n "$LETZT_OK" ]; then text="Keine neuen Daten seit $LETZT_OK"
         else text="Server nicht erreichbar - altes Bild"; fi
-    elif [ -n "$SERVER" ]; then
-        alt=$(bild_alter "$QUELLE/aktuell.png")
-        [ -n "$alt" ] && [ "$alt" -ge "$ALT_STUNDEN" ] && text="Bild ist $alt Stunden alt"
+    elif [ -n "$SERVER" ] && [ -n "$BILD_ALT" ] && [ "$BILD_ALT" -ge "$ALT_STUNDEN" ]; then
+        text="Bild vom Server ist $BILD_ALT Stunden alt"
     fi
     if [ -n "$a" ] && [ "$a" -le "$AKKU_WARNUNG" ] 2>/dev/null; then
         if [ -n "$text" ]; then text="$text - Akku $a %"; else text="Akku $a % - bitte laden"; fi
     fi
     [ -n "$text" ] && hinweis "$text"
+}
+
+# Verschiebt eine Weckzeit (Epoch) aus der Nachtruhe heraus auf RUHE_BIS:MINUTE Ortszeit.
+# Kann date die Zeit nicht umrechnen, bleibt die Weckzeit unveraendert (stuendlich wie bisher).
+nachtruhe() {
+    z=$1
+    [ -n "$RUHE_VON" ] || { echo "$z"; return; }
+    k=0
+    while [ $k -lt 12 ]; do
+        h=$(TZ="$ZONE" date -d "@$z" +%H 2>/dev/null)
+        case "$h" in [0-2][0-9]) ;; *) echo "$1"; return ;; esac
+        h=${h#0}
+        if [ "$RUHE_VON" -gt "$RUHE_BIS" ]; then
+            { [ "$h" -ge "$RUHE_VON" ] || [ "$h" -lt "$RUHE_BIS" ]; } || break
+        else
+            { [ "$h" -ge "$RUHE_VON" ] && [ "$h" -lt "$RUHE_BIS" ]; } || break
+        fi
+        z=$((z + 3600))
+        k=$((k + 1))
+    done
+    echo "$z"
 }
 
 # --- Schlafen -----------------------------------------------------------------------
@@ -193,6 +223,7 @@ schlafen() {
     jetzt=$(cat /sys/class/rtc/rtc0/since_epoch)
     ziel=$(( jetzt / 3600 * 3600 + MINUTE * 60 ))
     while [ "$ziel" -le $((jetzt + 60)) ]; do ziel=$((ziel + 3600)); done
+    ziel=$(nachtruhe "$ziel")
     for r in $RTCS; do
         echo 0 >"$r/wakealarm"
         echo "$ziel" >"$r/wakealarm"

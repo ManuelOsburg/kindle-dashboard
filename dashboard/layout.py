@@ -237,15 +237,18 @@ def _himmel_spalte(c: Leinwand, s: Seite, links: float, rechts: float, y: float)
     zusatz = f" · {'+' if dm > 0 else '−'}{abs(dm)} min" if dm else ""
     c.text(rechts, y + 58, "Tag " + _dauer(hi.tageslaenge) + zusatz, 20, False, DUNKEL, "rs")
     if hi.jahr and rechts - x0 >= 140:
-        _jahreskurve(c, x0, y + 76, rechts, y + 120, hi.jahr, s.datum.timetuple().tm_yday - 1)
+        _jahreskurve(c, x0, y + 76, rechts, y + 120, hi.jahr, s.datum)
 
 
 def _jahreskurve(c: Leinwand, x0: float, y0: float, x1: float, y1: float,
-                 werte: list[float], heute: int) -> None:
-    """Kleine Kurve der Tageslaenge Januar bis Dezember mit Punkt fuer den Tag; links kuerzester
-    und laengster Tag als Achsenbeschriftung, feine Striche an den Monatsanfaengen."""
+                 werte: list[float], datum: date) -> None:
+    """Kleine Kurve der Tageslaenge ueber ein Jahr, mitlaufend: ein halbes Jahr zurueck (heller)
+    und eins voraus, der Tag als Punkt in der Mitte; links kuerzester und laengster Tag als
+    Achsenbeschriftung, feine Striche an den Monatsanfaengen."""
     lo, hi_ = min(werte), max(werte)
     n = len(werte)
+    heute = n // 2
+    erster = datum - timedelta(days=heute)
 
     def hm(stunden: float) -> str:
         m = round(stunden * 60)
@@ -261,12 +264,13 @@ def _jahreskurve(c: Leinwand, x0: float, y0: float, x1: float, y1: float,
         return (x0 + i / (n - 1) * (x1 - x0), y1 - (werte[i] - lo) / (hi_ - lo) * (y1 - y0))
 
     c.linie(x0, y1 + 3, x1, y1 + 3, HELL, 1)
-    for m in range(12):   # Monatsanfaenge
-        i = (date(2001, m + 1, 1) - date(2001, 1, 1)).days
-        x = x0 + i / (n - 1) * (x1 - x0)
-        c.linie(x, y1 + 3, x, y1 + 7, HELL, 1)
-    c.d.line([(P(i)[0] * S, P(i)[1] * S) for i in range(n)], fill=DUNKEL, width=2 * S, joint="curve")
-    x, yy = P(min(max(heute, 0), n - 1))
+    for i in range(n):   # Monatsanfaenge
+        if (erster + timedelta(days=i)).day == 1:
+            x = x0 + i / (n - 1) * (x1 - x0)
+            c.linie(x, y1 + 3, x, y1 + 7, HELL, 1)
+    c.d.line([(P(i)[0] * S, P(i)[1] * S) for i in range(heute + 1)], fill=HELL, width=2 * S, joint="curve")
+    c.d.line([(P(i)[0] * S, P(i)[1] * S) for i in range(heute, n)], fill=DUNKEL, width=2 * S, joint="curve")
+    x, yy = P(heute)
     r = 6
     c.d.ellipse(((x - r) * S, (yy - r) * S, (x + r) * S, (yy + r) * S), fill=SCHWARZ, outline=WEISS, width=2 * S)
 
@@ -277,7 +281,7 @@ def _mond_kopf(c: Leinwand, s: Seite, rechts: float, grundlinie: float) -> None:
     if not hi:
         return
     b = c.text(rechts, grundlinie, hi.mond_text, 20, False, DUNKEL, "rs")
-    c.mond(rechts - b - 38, grundlinie - 24, 30, hi.mond_winkel)
+    c.mond(rechts - b - 38, grundlinie - 24, 30, hi.mond_winkel, DUNKEL)
 
 
 def _pollen(c: Leinwand, x: float, y: float, pollen: list) -> None:
@@ -349,9 +353,15 @@ def _wetterblock(c: Leinwand, s: Seite, M: int, y: float) -> float:
         details.append(("noch " if t.rest else "") + f"{zahl(t.regen, 1 if t.regen < 10 else 0)} mm")
     elif t.stunden:
         details.append("trocken")
+    if t.sonne is not None and int(t.sonne + 0.5) >= 1:
+        noch = "noch " if t.rest and not any(d.startswith("noch") for d in details) else ""
+        details.append(noch + f"{int(t.sonne + 0.5)} h Sonne")
     # Regenrisiko nur, wenn wenig Regen erwartet wird (sonst sagt die Menge mehr)
     if t.regen_wkt is not None and t.regen_wkt >= 20 and t.regen < 1.0:
         details.append(f"Regenrisiko {t.regen_wkt} %")
+    # passt nicht alles in die Zeile: hintere Angaben ganz weglassen statt abzuschneiden
+    while len(details) > 1 and c.breite(" · ".join(details), 24) > c.w - x - M:
+        details.pop()
     c.text(x, y + 198, c.kuerzen(" · ".join(details), c.w - x - M, 24), 24, False, DUNKEL)
     return y + 214
 
@@ -626,7 +636,7 @@ def nachtseite(s: Seite, w: int, h: int, morgen: Seite | None) -> Image.Image:
     M = 36
     # Mond in der aktuellen Phase, ein paar Sterne
     if s.himmel:
-        c.mond(w / 2 - 60, 34, 120, s.himmel.mond_winkel, HELL)
+        c.mond(w / 2 - 60, 34, 120, s.himmel.mond_winkel, MITTEL)
     else:
         c.symbol("moon-filled", w / 2 - 60, 34, 120)
     for x, y, g in ((170, 64, 28), (590, 50, 22), (612, 150, 32), (128, 160, 18), (478, 176, 14)):

@@ -69,6 +69,7 @@ class Stunde:
     icon: str | None       # Bright-Sky-Icon, z. B. "rain", "partly-cloudy-day" (nur Rueckfall)
     zustand: str | None = None   # Bright Sky "condition": dry, fog, rain, sleet, snow, hail, thunderstorm
     wolken: float | None = None  # Bewoelkung in %
+    sonne: float | None = None   # Sonnenscheindauer in Minuten (Stunde vor dem Zeitstempel)
 
 
 def wetter_brightsky(lat: float, lon: float, start: date, tage: int, cache_dir: Path):
@@ -93,6 +94,7 @@ def wetter_brightsky(lat: float, lon: float, start: date, tage: int, cache_dir: 
             icon=w.get("icon"),
             zustand=w.get("condition"),
             wolken=w.get("cloud_cover"),
+            sonne=w.get("sunshine"),
         ))
     return stunden, a
 

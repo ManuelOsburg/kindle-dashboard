@@ -55,7 +55,8 @@ class Himmel:
     spaet: list[tuple[str, str]] = field(default_factory=list)    # um 22 Uhr (Nachtseite)
     sicht_spaet: str = ""         # Bewoelkung dazu (render.py), z. B. "bedeckt"
     sicht_morgens: str = ""
-    jahr: list[float] = field(default_factory=list)   # Tageslaenge in Stunden fuer jeden Tag des Jahres
+    jahr: list[float] = field(default_factory=list)   # Tageslaenge in Stunden, 365 Tage mitlaufend:
+    #                                                   182 Tage vorher, dieser Tag (Mitte), 182 danach
 
     @property
     def planeten_text(self) -> str:
@@ -254,9 +255,12 @@ def berechnen(lat: float, lon: float, start: date, tage: int, cache: Path) -> di
         )
         # Planeten: abends 1 h nach Sonnenuntergang (fruehestens 18 Uhr),
         # morgens 1 h vor Sonnenaufgang (nur wenn das nach 6 Uhr ist)
-        if d.year not in jahre:
-            jahre[d.year] = tageslaengen(lat, lon, d.year, cache)
-        ergebnis[d].jahr = jahre[d.year]
+        for j in (d.year - 1, d.year, d.year + 1):
+            if j not in jahre:
+                jahre[j] = tageslaengen(lat, lon, j, cache)
+        reihe = jahre[d.year - 1] + jahre[d.year] + jahre[d.year + 1]
+        i = len(jahre[d.year - 1]) + d.timetuple().tm_yday - 1
+        ergebnis[d].jahr = reihe[i - 182:i + 183]
         if d in unter:
             ergebnis[d].abends = sichtbar(max(unter[d] + timedelta(hours=1), a.replace(hour=18)))
             ergebnis[d].spaet = sichtbar(max(unter[d] + timedelta(hours=1), a.replace(hour=22)))

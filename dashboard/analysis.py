@@ -127,7 +127,8 @@ def zahl(x: float, stellen: int = 0) -> str:
 
 
 def grad(x: float | None) -> str:
-    return "–" if x is None else f"{round(x):d}°".replace("-0°", "0°")
+    # echtes Minuszeichen (U+2212): breiter als der Bindestrich, aus der Entfernung besser lesbar
+    return "–" if x is None else f"{round(x):d}°".replace("-", "−")
 
 
 @dataclass
@@ -156,6 +157,7 @@ class Tag:
     text: str = ""
     zeiten: list[Tageszeit] = field(default_factory=list)
     gefuehlt: float | None = None   # heute: gefuehlte Temperatur (Windchill) jetzt
+    sonne: float | None = None      # Sonnenstunden (heute: die noch kommen)
     rest: bool = False          # Werte gelten fuer den Rest des Tages (heute ab jetzt)
     basis: list[Stunde] = field(default_factory=list)  # ausgewertete Stunden
 
@@ -197,6 +199,8 @@ def tag_auswerten(stunden: list[Stunde], datum: date, jetzt: datetime | None,
     # Niederschlag gilt fuer die Stunde vor dem Zeitstempel: heute nur, was noch faellt
     regen_h = [h for h in basis if not (tag.rest and h.t <= ab)]
     tag.regen = sum(h.regen for h in regen_h)
+    sonne = [h.sonne for h in regen_h if h.sonne is not None]   # gilt wie Regen fuer die Stunde davor
+    tag.sonne = sum(sonne) / 60 if sonne else None
     wkt = [h.regen_wkt for h in tags if h.regen_wkt is not None]
     tag.regen_wkt = max(wkt) if wkt else None
     boeen = [h.boeen for h in tags if h.boeen is not None]
