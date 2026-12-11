@@ -7,9 +7,10 @@ name: Dashboard-Bilder
 
 on:
   schedule:
-    # stuendlich zu Minute 41 (UTC): nicht zur vollen Stunde, weil GitHub geplante Laeufe
-    # dann haeufiger verzoegert; der Kindle holt zu Minute 3 und hat so Puffer
-    - cron: "41 * * * *"
+    # zweimal pro Stunde (Minute 11 und 41, UTC), nicht zur vollen Stunde, weil GitHub
+    # geplante Laeufe dann haeufiger verzoegert oder auslaesst; faellt einer aus, ist das
+    # Bild trotzdem hoechstens eine Stunde alt, wenn der Kindle zu Minute 3 holt
+    - cron: "11,41 * * * *"
   workflow_dispatch:        # Start von Hand (Actions > Dashboard-Bilder > Run workflow)
   push:
     branches: [main]
