@@ -9,8 +9,8 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-from analysis import (MONATE, WOCHENTAGE, Tag, gefuehlt, gefuehlt_text, grad, wochentag_kurz, zahl,
-                      zusammenfassen)
+from analysis import (MONATE, WOCHENTAGE, Tag, gefuehlt, gefuehlt_text, grad, niederschlagsart,
+                      wochentag_kurz, zahl, zusammenfassen)
 from himmel import Himmel
 from icons import icon, stern
 from sources import Termin, Warnung
@@ -500,7 +500,7 @@ def tagesseite(s: Seite, w: int, h: int) -> Image.Image:
         y += 34
         kopf = "NÄCHSTE 48 STUNDEN" if s.tag.jetzt is not None else \
             f"48 STUNDEN AB {wochentag_kurz(start.date()).upper()} {start:%H} UHR"
-        c.text(M, y, kopf + " · TEMPERATUR UND NIEDERSCHLAG", 15, True, MITTEL, sperrung=2)
+        _verlauf_kopf(c, M, y, w - M, kopf, daten, start)
         _verlauf(c, M, y + 12, w - M, oben_block - 12, start, daten, naechte)
         return c.fertig()
 
@@ -521,6 +521,46 @@ def tagesseite(s: Seite, w: int, h: int) -> Image.Image:
         if len(zeigen) < len(liste):
             c.text(M + 128, y + 36, f"+ {len(liste) - len(zeigen)} weitere", 26, False, MITTEL)
     return c.fertig()
+
+
+# Niederschlagsbalken: auf E-Ink nach Muster statt nach Grauton unterscheiden
+ART_NAME = {"rain": "Regen", "snow": "Schnee", "sleet": "Schneeregen"}
+
+
+def _balken(c: Leinwand, x0: float, y0: float, x1: float, y1: float, art: str) -> None:
+    """Regen grau gefuellt, Schnee weiss mit dunklem Rand, Schneeregen schraffiert mit Rand."""
+    if art == "rain":
+        c.rechteck(x0, y0, x1, y1, HELL)
+        return
+    c.d.rectangle((x0 * S, y0 * S, x1 * S, y1 * S), fill=WEISS)
+    if art == "sleet":   # Linien x + y = k (von links unten nach rechts oben), auf das Rechteck begrenzt
+        k = x0 + y0
+        while k < x1 + y1:
+            lo, hi_ = max(x0, k - y1), min(x1, k - y0)
+            if lo < hi_:
+                c.d.line(((lo * S, (k - lo) * S), (hi_ * S, (k - hi_) * S)), fill=DUNKEL, width=S)
+            k += 5
+    c.d.rectangle((x0 * S, y0 * S, x1 * S, y1 * S), outline=DUNKEL, width=round(1.5 * S))
+
+
+def _verlauf_kopf(c: Leinwand, x0: float, y: float, x1: float, kopf: str,
+                  daten: list, start: datetime, stunden: int = 48) -> None:
+    """Ueberschrift des Verlaufs; kommt Schnee oder Schneeregen vor, rechts eine kleine Legende
+    der Balkenarten (dann ohne den Zusatz 'Temperatur und Niederschlag')."""
+    ende = start + timedelta(hours=stunden)
+    arten = {niederschlagsart(h) for h, _, _ in daten if start < h.t <= ende and h.regen >= 0.05}
+    if not arten - {"rain"}:
+        c.text(x0, y, kopf + " · TEMPERATUR UND NIEDERSCHLAG", 15, True, MITTEL, sperrung=2)
+        return
+    c.text(x0, y, kopf, 15, True, MITTEL, sperrung=2)
+    x = x1
+    for art in ("sleet", "snow", "rain"):
+        if art not in arten:
+            continue
+        b = c.text(x, y, ART_NAME[art], 16, False, DUNKEL, "rs")
+        x -= b + 8
+        _balken(c, x - 11, y - 13, x, y, art)
+        x -= 11 + 18
 
 
 def _verlauf(c: Leinwand, x0: float, y0: float, x1: float, y1: float,
@@ -582,6 +622,7 @@ def _verlauf(c: Leinwand, x0: float, y0: float, x1: float, y1: float,
 
     # --- Niederschlag (rechts): Balken hinter der Kurve
     mm = [(h.t, h.regen) for h, _, _ in pkt if h.t > start]
+    arten = {h.t: niederschlagsart(h) for h, _, _ in pkt}
     mm_max = max((v for _, v in mm), default=0.0)
     # mindestens 2 mm/h (ab da "kraeftig"), damit leichter Regen auch klein aussieht
     oben_mm = 2.0 if mm_max <= 2 else float(math.ceil(mm_max / 2) * 2)
@@ -594,7 +635,7 @@ def _verlauf(c: Leinwand, x0: float, y0: float, x1: float, y1: float,
         if v < 0.05:
             continue
         hoehe = max(2.0, min(v, oben_mm) / oben_mm * (p_y1 - p_y0))
-        c.rechteck(X(t) - sx + 1, p_y1 - hoehe, X(t) - 1, p_y1, HELL)
+        _balken(c, X(t) - sx + 1, p_y1 - hoehe, X(t) - 1, p_y1, arten.get(t, "rain"))
     c.linie(px0, p_y1, px1, p_y1, MITTEL, 1)
     c.linie(px1, p_y0, px1, p_y1, BLASS, 1)
 
@@ -710,8 +751,8 @@ def nachtseite(s: Seite, w: int, h: int, morgen: Seite | None) -> Image.Image:
             y += 10
             c.linie(M, y, w - M, y)
             y += 34
-            c.text(M, y, f"{'HEUTE' if gleich else 'MORGEN'} BIS MITTERNACHT · TEMPERATUR UND NIEDERSCHLAG",
-                   15, True, MITTEL, sperrung=2)
+            _verlauf_kopf(c, M, y, w - M, f"{'HEUTE' if gleich else 'MORGEN'} BIS MITTERNACHT",
+                          daten, start, stunden)
             _verlauf(c, M, y + 12, w - M, frei - 10, start, daten, naechte, stunden)
         elif morgen.anziehen and y + 56 <= frei:
             y += 16

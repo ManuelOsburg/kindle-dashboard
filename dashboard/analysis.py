@@ -64,6 +64,17 @@ def symbol_stunde(h: Stunde, nacht: bool) -> str:
     return f"clear-{tn}"
 
 
+def niederschlagsart(h: Stunde) -> str:
+    """Art des Niederschlags einer Stunde fuer die Balken im Verlauf: rain, sleet oder snow
+    (Hagel und Gewitter zaehlen als Regen). Wie symbol_stunde: erst die DWD-Angabe, sonst Temperatur."""
+    z = h.zustand
+    if z in ("snow", "sleet"):
+        return z
+    if z in ("rain", "hail", "thunderstorm"):
+        return "rain"
+    return "snow" if h.temp is not None and h.temp <= 0 else "rain"
+
+
 def zusammenfassen(stunden: list[Stunde], hell: Hell = _hell_standard) -> tuple[str | None, str]:
     """Symbol und Text fuer einen Zeitraum (Tag oder Tageszeit)."""
     if not stunden:
