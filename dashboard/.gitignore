@@ -1,0 +1,7 @@
+# enthaelt den geheimen Kalender-Link
+config.toml
+cache/
+out/
+__pycache__/
+*.tmp
+*.tmp.png

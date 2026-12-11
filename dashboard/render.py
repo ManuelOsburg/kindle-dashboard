@@ -1,0 +1,209 @@
+"""Erzeugt die Dashboard-Bilder fuer den Kindle.
+
+Aufruf:  python render.py [--config config.toml] [--out out] [--jetzt 2026-12-10T21:50]
+
+Schreibt nach <out>/:
+  tag0.png ... tagN.png   Tagesseiten (0 = heute) zum Blaettern
+  nacht.png               Gute-Nacht-Bild
+  aktuell.png             das, was der Kindle regulaer anzeigt (nachts nacht.png, sonst tag0.png)
+  status.json             Zeitpunkt und Zustand der Datenquellen
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import shutil
+import sys
+import tomllib
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from himmel import berechnen as himmel_berechnen
+from analysis import (WOCHENTAGE, anziehen, hinweise, symbol_stunde, tag_auswerten,
+                      warnungen_fuer_tag)
+from layout import Seite, nachtseite, tagesseite
+from sources import (TZ, ferien_feiertage, luft_uba, pollen_dwd, termine_ical, uv_dwd,
+                     warnungen_dwd, wetter_brightsky)
+
+HIER = Path(__file__).resolve().parent
+log = logging.getLogger("dashboard")
+
+
+def speichern(img, ziel: Path) -> None:
+    """Atomar schreiben, damit der Kindle nie eine halbe Datei laedt."""
+    tmp = ziel.with_suffix(".tmp.png")
+    img.save(tmp, optimize=True)
+    tmp.replace(ziel)
+
+
+def titel_fuer(i: int, datum) -> str:
+    return {0: "Heute", 1: "Morgen"}.get(i, WOCHENTAGE[datum.weekday()])
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--config", default=str(HIER / "config.toml"))
+    ap.add_argument("--out", default=str(HIER / "out"))
+    ap.add_argument("--jetzt", help="Zeitpunkt simulieren (ISO, Ortszeit), nur zum Testen")
+    args = ap.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+
+    cfg = tomllib.loads(Path(args.config).read_text(encoding="utf-8"))
+    ort, anz = cfg["ort"], cfg.get("anzeige", {})
+    breite, hoehe = anz.get("breite", 758), anz.get("hoehe", 1024)
+    tage = anz.get("tage", 4)
+    nacht_von, nacht_bis = anz.get("nacht_von", 21), anz.get("nacht_bis", 6)
+    cache = Path(cfg.get("cache", HIER / "cache"))
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+
+    jetzt = datetime.fromisoformat(args.jetzt).replace(tzinfo=TZ) if args.jetzt else datetime.now(TZ)
+    heute = jetzt.date()
+    veraltet: list[str] = []
+    status: dict = {"erzeugt": jetzt.isoformat(timespec="seconds"), "quellen": {}}
+
+    def merke(name: str, abruf) -> None:
+        status["quellen"][name] = {"stand": abruf.stand.isoformat(timespec="seconds"),
+                                   "veraltet": abruf.veraltet}
+        if abruf.veraltet:
+            veraltet.append(name)
+
+    # --- Daten holen (jede Quelle einzeln; ein Ausfall soll das Bild nicht verhindern)
+    stunden, warnungen, pollen, termine = [], [], {}, []
+    try:
+        stunden, a = wetter_brightsky(ort["lat"], ort["lon"], heute, tage + 2, cache)
+        merke("Wetter", a)
+    except Exception as e:  # noqa: BLE001
+        log.error("Wetter: %s", e)
+        veraltet.append("Wetter")
+    try:
+        warnungen, a = warnungen_dwd(ort["lat"], ort["lon"], cache)
+        merke("Warnungen", a)
+    except Exception as e:  # noqa: BLE001
+        log.error("Warnungen: %s", e)
+        veraltet.append("Warnungen")
+    if ort.get("pollen_region"):
+        try:
+            pollen, a = pollen_dwd(int(ort["pollen_region"]), cache)
+            merke("Pollen", a)
+        except Exception as e:  # noqa: BLE001
+            log.error("Pollen: %s", e)
+    uv, luft, zeitraeume = {}, None, []
+    if ort.get("uv_stadt"):
+        try:
+            uv, a = uv_dwd(ort["uv_stadt"], cache)
+            merke("UV", a)
+        except Exception as e:  # noqa: BLE001
+            log.error("UV: %s", e)
+    if ort.get("luft_station"):
+        try:
+            luft, a = luft_uba(int(ort["luft_station"]), heute, cache)
+            merke("Luft", a)
+            if jetzt - luft.ende > timedelta(hours=6):
+                luft = None   # zu alt, nicht anzeigen
+        except Exception as e:  # noqa: BLE001
+            log.error("Luft: %s", e)
+    if ort.get("bundesland"):
+        try:
+            zeitraeume, abrufe = ferien_feiertage(ort["bundesland"], heute, cache)
+            for a in abrufe:
+                merke("Ferien", a)
+        except Exception as e:  # noqa: BLE001
+            log.error("Ferien/Feiertage: %s", e)
+
+    def kalendertext(d) -> str:
+        teile = [z.name for z in zeitraeume if not z.schulferien and z.beginn <= d <= z.ende]
+        for z in sorted((z for z in zeitraeume if z.schulferien), key=lambda z: z.beginn):
+            if z.beginn <= d <= z.ende:
+                teile.append(z.name if z.beginn == z.ende else f"{z.name} bis {z.ende.day}.{z.ende.month}.")
+                break
+            if 0 < (z.beginn - d).days <= 7:
+                teile.append(f"{z.name} ab {z.beginn.day}.{z.beginn.month}.")
+                break
+        return " · ".join(teile)
+
+    # Mittelteil der Tagesseite: "wetter" (48-Stunden-Verlauf) oder "termine" (Kalender)
+    mitte = anz.get("mitte", "wetter")
+    quellen = cfg.get("kalender", {}).get("quellen", []) if mitte == "termine" else []
+    if quellen:
+        try:
+            termine, abrufe = termine_ical(quellen, heute, tage, cache, HIER)
+            for a in abrufe:
+                merke("Kalender", a)
+        except Exception as e:  # noqa: BLE001
+            log.error("Kalender: %s", e)
+            veraltet.append("Kalender")
+
+    himmel = {}
+    try:
+        himmel = himmel_berechnen(ort["lat"], ort["lon"], heute, tage + 2, cache)
+    except Exception as e:  # noqa: BLE001
+        log.error("Himmel: %s", e)
+
+    def hell(t: datetime) -> bool:
+        hi = himmel.get(t.date())
+        if hi and hi.aufgang and hi.untergang:
+            return hi.aufgang <= t < hi.untergang
+        return 7 <= t.hour < 17
+
+    symbole = [(h, symbol_stunde(h, not hell(h.t)), hell(h.t)) for h in stunden]
+    # Naechte (Sonnenuntergang bis -aufgang) minutengenau fuer den Wetterverlauf
+    tage_h = sorted(himmel)
+    naechte = []
+    if tage_h and himmel[tage_h[0]].aufgang:
+        naechte.append((himmel[tage_h[0]].aufgang - timedelta(hours=12), himmel[tage_h[0]].aufgang))
+    for d in tage_h:
+        n = himmel.get(d + timedelta(days=1))
+        if himmel[d].untergang and n and n.aufgang:
+            naechte.append((himmel[d].untergang, n.aufgang))
+
+    # --- Seiten bauen
+    seiten: list[Seite] = []
+    alle = [tag_auswerten(stunden, heute + timedelta(days=i), jetzt if i == 0 else None, hell)
+            for i in range(tage + 1)]
+    for i in range(tage):
+        datum = heute + timedelta(days=i)
+        tag = alle[i]
+        start = datetime.combine(datum, datetime.min.time(), TZ)
+        ende = start + timedelta(days=1)
+        t_tag = [t for t in termine if t.beginn < ende and t.ende > start
+                 or (t.beginn == t.ende == start)]
+        # Reihenfolge: ganztaegig, dann vom Vortag fortlaufend, dann nach Uhrzeit
+        t_tag.sort(key=lambda t: (0 if t.ganztags else 1 if t.beginn < start else 2, t.beginn, t.titel))
+        seiten.append(Seite(
+            datum=datum, titel=titel_fuer(i, datum), tag=tag, termine=t_tag,
+            warnungen=warnungen_fuer_tag(warnungen, datum, jetzt),
+            anziehen=anziehen(tag) if anz.get("anziehen", False) else [],
+            pollen=pollen.get(datum, []),
+            ort=ort.get("name", ""), stand=jetzt, veraltet=sorted(set(veraltet)),
+            zurueck=heute + timedelta(days=i - 1) if i > 0 else None,
+            weiter=heute + timedelta(days=i + 1) if i < tage - 1 else None,
+            himmel=himmel.get(datum),
+            kalender=kalendertext(datum),
+            hinweise=hinweise(tag, uv.get(datum), luft if i == 0 else None, pollen.get(datum, [])),
+            ausblick=alle[1:4] if i == 0 and anz.get("ausblick", True) else [],
+            verlauf=None if mitte == "termine" else (
+                jetzt.replace(minute=0, second=0, microsecond=0) if i == 0
+                else start.replace(hour=6), symbole, naechte),
+        ))
+
+    for i, s in enumerate(seiten):
+        speichern(tagesseite(s, breite, hoehe), out / f"tag{i}.png")
+    # Nachts zeigt das Gute-Nacht-Bild schon den naechsten Morgen; nach Mitternacht ist das "heute".
+    nach_mitternacht = jetzt.hour < nacht_bis
+    morgen = seiten[0] if nach_mitternacht else (seiten[1] if len(seiten) > 1 else None)
+    speichern(nachtseite(seiten[0], breite, hoehe, morgen), out / "nacht.png")
+
+    nachts = jetzt.hour >= nacht_von or jetzt.hour < nacht_bis
+    shutil.copyfile(out / ("nacht.png" if nachts else "tag0.png"), out / "aktuell.tmp.png")
+    (out / "aktuell.tmp.png").replace(out / "aktuell.png")
+    status["veraltet"] = sorted(set(veraltet))
+    status["aktuell"] = "nacht" if nachts else "tag0"
+    (out / "status.json").write_text(json.dumps(status, ensure_ascii=False, indent=2), encoding="utf-8")
+    log.info("Fertig: %d Tagesseiten + Nachtbild in %s (aktuell = %s)", tage, out, status["aktuell"])
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

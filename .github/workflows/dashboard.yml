@@ -1,0 +1,100 @@
+# Rendert die Dashboard-Bilder stuendlich und veroeffentlicht sie auf GitHub Pages.
+# Der Kindle holt sie von https://manuelosburg.github.io/kindle-dashboard/<seite>.png
+#
+# Einmalig im Repo einstellen: Settings > Pages > Build and deployment > Source: "GitHub Actions".
+
+name: Dashboard-Bilder
+
+on:
+  schedule:
+    # stuendlich zu Minute 41 (UTC): nicht zur vollen Stunde, weil GitHub geplante Laeufe
+    # dann haeufiger verzoegert; der Kindle holt zu Minute 3 und hat so Puffer
+    - cron: "41 * * * *"
+  workflow_dispatch:        # Start von Hand (Actions > Dashboard-Bilder > Run workflow)
+  push:
+    branches: [main]
+    paths: ["dashboard/**", ".github/workflows/dashboard.yml"]
+
+permissions:
+  contents: write           # nur fuer das Lebenszeichen (siehe unten)
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  bilder:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.veroeffentlichen.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: dashboard/requirements.txt
+
+      - name: Pakete installieren
+        run: pip install -r dashboard/requirements.txt
+
+      # Sternendaten (JPL DE421, ca. 17 MB) nur einmal laden
+      - name: Cache Sternendaten
+        uses: actions/cache@v4
+        with:
+          path: dashboard/cache/skyfield
+          key: skyfield-de421-v1
+
+      # Letzte Abrufe als Rueckfall, falls eine Quelle gerade nicht antwortet
+      - name: Cache letzte Abrufe
+        uses: actions/cache@v4
+        with:
+          path: dashboard/cache/*.json
+          key: daten-${{ github.run_id }}
+          restore-keys: daten-
+
+      - name: Bilder rendern
+        working-directory: dashboard
+        # config.example.toml ist oeffentlich: keine geheimen Links (z. B. Kalender) eintragen
+        run: python render.py --config config.example.toml --out ../site
+
+      - name: Uebersichtsseite
+        run: |
+          cat > site/index.html <<'HTML'
+          <!DOCTYPE html>
+          <html lang="de"><head><meta charset="utf-8"><title>Kindle-Dashboard</title>
+          <style>body{font-family:sans-serif;margin:2em}img{width:379px;border:1px solid #999;margin:0 1em 1em 0}</style>
+          </head><body><h1>Kindle-Dashboard</h1>
+          <p><a href="status.json">status.json</a></p>
+          <img src="aktuell.png" alt="aktuell"><img src="tag0.png" alt="tag0"><img src="tag1.png" alt="tag1">
+          <img src="tag2.png" alt="tag2"><img src="tag3.png" alt="tag3"><img src="nacht.png" alt="nacht">
+          </body></html>
+          HTML
+          rm -f site/*.tmp site/*.tmp.png
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - id: veroeffentlichen
+        uses: actions/deploy-pages@v4
+
+      # GitHub schaltet geplante Workflows in oeffentlichen Repos nach 60 Tagen ohne
+      # Aktivitaet ab. Deshalb alle 30 Tage ein kleiner Commit (nur bei geplanten Laeufen).
+      - name: Lebenszeichen
+        if: github.event_name == 'schedule'
+        run: |
+          letzte=$(git log -1 --format=%ct)
+          if [ $(( $(date +%s) - letzte )) -gt $(( 30 * 24 * 3600 )) ]; then
+            date -u +%Y-%m-%dT%H:%MZ > .lebenszeichen
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add .lebenszeichen
+            git commit -m "Lebenszeichen (automatisch, gegen Abschalten des Zeitplans)"
+            git push
+          fi

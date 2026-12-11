@@ -1,0 +1,56 @@
+# Sternschnuppen-Maxima fuer das Dashboard. Bitte jaehrlich ergaenzen.
+# Quelle: International Meteor Organization (IMO), Meteor Shower Calendar 2026 und 2027
+#   https://www.imo.net/files/meteor-shower/cal2026.pdf , .../cal2027.pdf
+# maximum: Zeitpunkt in UT (Z), oder nur ein Datum, wenn der Kalender keine Uhrzeit nennt.
+# zhr: Zenithal Hourly Rate laut IMO (Anzahl pro Stunde unter idealen Bedingungen;
+#      in der Stadt sieht man deutlich weniger).
+
+[[strom]]
+name = "Geminiden"
+maximum = 2026-12-14T14:00:00Z
+zhr = 150
+
+[[strom]]
+name = "Ursiden"
+maximum = 2026-12-22T22:00:00Z
+zhr = 10
+
+[[strom]]
+name = "Quadrantiden"
+maximum = 2027-01-04T03:25:00Z
+zhr = 80
+
+[[strom]]
+name = "Lyriden"
+maximum = 2027-04-23T01:40:00Z
+zhr = 18
+
+[[strom]]
+name = "Eta-Aquariiden"
+maximum = 2027-05-06T09:00:00Z
+zhr = 50
+
+[[strom]]
+name = "Perseiden"
+maximum = 2027-08-13T08:00:00Z   # IMO: 08 h bis 10 h UT
+zhr = 110
+
+[[strom]]
+name = "Orioniden"
+maximum = 2027-10-22             # IMO nennt keine Uhrzeit
+zhr = 20
+
+[[strom]]
+name = "Leoniden"
+maximum = 2027-11-18T06:00:00Z
+zhr = 15
+
+[[strom]]
+name = "Geminiden"
+maximum = 2027-12-14T20:00:00Z   # IMO: "centred around 20 h UT"
+zhr = 150
+
+[[strom]]
+name = "Ursiden"
+maximum = 2027-12-23T04:00:00Z
+zhr = 10

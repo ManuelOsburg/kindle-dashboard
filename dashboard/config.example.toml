@@ -1,0 +1,33 @@
+# Diese Datei ist oeffentlich (GitHub) und wird von GitHub Actions zum Rendern benutzt:
+# hier KEINE geheimen Links eintragen. Fuer lokale Laeufe als config.toml kopieren;
+# config.toml wird nicht hochgeladen (kann den geheimen Kalender-Link enthalten).
+
+[ort]
+name = "Leipzig"
+lat = 51.34
+lon = 12.37
+# DWD-Pollenflug-Teilregion: 81 = Tiefland Sachsen (Liste: opendata.dwd.de/climate_environment/health/alerts/s31fg.json)
+pollen_region = 81
+# DWD-UV-Gefahrenindex: Stadtname wie in opendata.dwd.de/climate_environment/health/alerts/uvi.json
+uv_stadt = "Leipzig"
+# Luftqualitaet: Messstation des Umweltbundesamts (1613 = Leipzig-Mitte, DESN025)
+luft_station = 1613
+# Feiertage und Schulferien (openholidaysapi.org): DE-SN = Sachsen
+bundesland = "DE-SN"
+
+[kalender]
+# Outlook: veroeffentlichter ICS-Link ("Kalender veroeffentlichen") und/oder Pfade zu .ics-Dateien.
+# Mehrere Kalender moeglich.
+quellen = ["sample/familie.ics"]
+
+[anzeige]
+# Kindle Paperwhite 2: 758 x 1024 (genauen Wert nach dem Jailbreak am Geraet pruefen)
+breite = 758
+hoehe = 1024
+tage = 4          # Anzahl Tagesseiten zum Blaettern (0 = heute)
+nacht_von = 21    # ab dieser Stunde zeigt aktuell.png das Gute-Nacht-Bild
+nacht_bis = 6     # bis zu dieser Stunde
+# Mittelteil der Tagesseiten: "wetter" (48-Stunden-Verlauf) oder "termine" (Kalender)
+mitte = "wetter"
+anziehen = false  # true: Anziehtipps anzeigen
+ausblick = true   # Startseite: Streifen mit den naechsten 3 Tagen

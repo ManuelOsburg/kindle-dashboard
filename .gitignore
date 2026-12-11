@@ -1,0 +1,16 @@
+# Persoenliches / Fotos
+*.jpg
+Screenshot*.png
+
+# Erzeugtes
+dashboard/out/
+dashboard/cache/
+site/
+kindle/dashboard/bilder/
+kindle/dashboard/*.png
+__pycache__/
+*.tmp
+*.tmp.png
+
+# Lokale Einstellungen (kann spaeter den geheimen Kalender-Link enthalten)
+dashboard/config.toml

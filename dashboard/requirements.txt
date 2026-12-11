@@ -1,0 +1,6 @@
+requests
+Pillow
+icalendar
+recurring-ical-events
+tzdata ; sys_platform == "win32"
+skyfield
