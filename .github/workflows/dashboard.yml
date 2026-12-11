@@ -86,9 +86,10 @@ jobs:
         uses: actions/deploy-pages@v4
 
       # GitHub schaltet geplante Workflows in oeffentlichen Repos nach 60 Tagen ohne
-      # Aktivitaet ab. Deshalb alle 30 Tage ein kleiner Commit (nur bei geplanten Laeufen).
+      # Aktivitaet ab. Deshalb alle 30 Tage ein kleiner Commit (bei geplanten und von aussen
+      # angestossenen Laeufen, z. B. cron-job.org ueber workflow_dispatch; nicht bei Pushes).
       - name: Lebenszeichen
-        if: github.event_name == 'schedule'
+        if: github.event_name != 'push'
         run: |
           letzte=$(git log -1 --format=%ct)
           if [ $(( $(date +%s) - letzte )) -gt $(( 30 * 24 * 3600 )) ]; then
