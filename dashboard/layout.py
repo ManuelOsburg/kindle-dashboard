@@ -498,10 +498,15 @@ def tagesseite(s: Seite, w: int, h: int) -> Image.Image:
     if s.verlauf is not None:
         start, daten, naechte = s.verlauf
         y += 34
-        kopf = "NÄCHSTE 48 STUNDEN" if s.tag.jetzt is not None else \
-            f"48 STUNDEN AB {wochentag_kurz(start.date()).upper()} {start:%H} UHR"
+        heute = s.tag.jetzt is not None
+        if heute:
+            zurueck = int((s.stand.replace(minute=0, second=0, microsecond=0) - start).total_seconds() // 3600)
+            kopf = f"LETZTE {zurueck} UND NÄCHSTE {48 - zurueck} STUNDEN" if zurueck > 0 else "NÄCHSTE 48 STUNDEN"
+        else:
+            kopf = f"48 STUNDEN AB {wochentag_kurz(start.date()).upper()} {start:%H} UHR"
         _verlauf_kopf(c, M, y, w - M, kopf, daten, start)
-        _verlauf(c, M, y + 12, w - M, oben_block - 12, start, daten, naechte)
+        _verlauf(c, M, y + 12, w - M, oben_block - 12, start, daten, naechte,
+                 jetzt=s.stand if heute else None)
         return c.fertig()
 
     # Termine im verbleibenden Platz
@@ -564,9 +569,11 @@ def _verlauf_kopf(c: Leinwand, x0: float, y: float, x1: float, kopf: str,
 
 
 def _verlauf(c: Leinwand, x0: float, y0: float, x1: float, y1: float,
-             start: datetime, daten: list, naechte: list, stunden: int = 48) -> None:
+             start: datetime, daten: list, naechte: list, stunden: int = 48,
+             jetzt: datetime | None = None) -> None:
     """Meteogramm: Temperaturkurve (Achse links, °C) ueber Niederschlagsbalken (Achse rechts, mm),
-    Nachtstunden grau hinterlegt, Wettersymbole alle 4 h, Zeitachse alle 6 h."""
+    Nachtstunden grau hinterlegt, Wettersymbole alle 4 h, Zeitachse alle 6 h. Mit 'jetzt':
+    senkrechte Linie, Vergangenheit heller, Hoechst-/Tiefstwert nur fuer die Zeit danach."""
     ende = start + timedelta(hours=stunden)
     # Temperatur gilt zum Zeitpunkt, Niederschlag fuer die Stunde davor (Bright Sky)
     pkt = [(h, sym, hell) for h, sym, hell in daten if start <= h.t <= ende]
@@ -639,12 +646,28 @@ def _verlauf(c: Leinwand, x0: float, y0: float, x1: float, y1: float,
     c.linie(px0, p_y1, px1, p_y1, MITTEL, 1)
     c.linie(px1, p_y0, px1, p_y1, BLASS, 1)
 
-    # --- Temperaturkurve mit weissem Rand (bleibt ueber den Balken lesbar)
+    # --- Jetzt-Linie (unter der Kurve, ueber den Balken)
+    if jetzt is not None and start <= jetzt <= ende:
+        xj = X(jetzt)
+        c.linie(xj, oben, xj, unten + 4, SCHWARZ, 2)
+        if xj - px0 > 50:
+            c.text(xj - 5, oben + 17, "jetzt", 15, True, SCHWARZ, "rs")
+        else:
+            c.text(xj + 5, oben + 17, "jetzt", 15, True, SCHWARZ, "ls")
+
+    # --- Temperaturkurve mit weissem Rand (bleibt ueber den Balken lesbar); Vergangenes heller
     linie = [(X(t) * S, Y(v) * S) for t, v in temps]
     c.d.line(linie, fill=WEISS, width=7 * S, joint="curve")
-    c.d.line(linie, fill=SCHWARZ, width=3 * S, joint="curve")
-    imax = max(range(len(temps)), key=lambda i: temps[i][1])
-    imin = min(range(len(temps)), key=lambda i: temps[i][1])
+    ab = jetzt.replace(minute=0, second=0, microsecond=0) if jetzt is not None else start
+    vorbei = [p for (t, _), p in zip(temps, linie) if t <= ab]
+    kommt = [p for (t, _), p in zip(temps, linie) if t >= ab]
+    if len(vorbei) > 1:
+        c.d.line(vorbei, fill=MITTEL, width=3 * S, joint="curve")
+    if len(kommt) > 1:
+        c.d.line(kommt, fill=SCHWARZ, width=3 * S, joint="curve")
+    zukunft = [i for i, (t, _) in enumerate(temps) if t >= ab] or list(range(len(temps)))
+    imax = max(zukunft, key=lambda i: temps[i][1])
+    imin = min(zukunft, key=lambda i: temps[i][1])
     for i, ueber in ((imax, True), (imin, False)):
         if i == imin and temps[imin][1] == temps[imax][1]:
             break

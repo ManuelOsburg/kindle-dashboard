@@ -28,6 +28,8 @@ from sources import (TZ, ferien_feiertage, luft_uba, pollen_dwd, termine_ical, u
                      warnungen_dwd, wetter_brightsky)
 
 HIER = Path(__file__).resolve().parent
+VERLAUF_ZURUECK = 6   # Stunden Vergangenheit im Verlauf der Startseite
+
 log = logging.getLogger("dashboard")
 
 
@@ -209,8 +211,10 @@ def main(argv: list[str] | None = None) -> int:
             ausblick=alle[1:4] if i == 0 and anz.get("ausblick", True) else [],
             zeitraeume=naechste_zeitraeume(stunden, jetzt, hell)
             if i == 0 and jetzt.hour >= ABEND_AB else [],
+            # heute: 6 Stunden zurueck (Messwerte) und der Rest voraus, mit Linie "jetzt"
             verlauf=None if mitte == "termine" else (
-                jetzt.replace(minute=0, second=0, microsecond=0) if i == 0
+                max(jetzt.replace(minute=0, second=0, microsecond=0) - timedelta(hours=VERLAUF_ZURUECK),
+                    stunden[0].t if stunden else jetzt) if i == 0
                 else start.replace(hour=6), symbole, naechte),
         ))
 
