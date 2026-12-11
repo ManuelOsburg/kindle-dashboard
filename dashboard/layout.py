@@ -9,7 +9,8 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-from analysis import MONATE, WOCHENTAGE, Tag, grad, wochentag_kurz, zahl, zusammenfassen
+from analysis import (MONATE, WOCHENTAGE, Tag, gefuehlt, gefuehlt_text, grad, wochentag_kurz, zahl,
+                      zusammenfassen)
 from himmel import Himmel
 from icons import icon, stern
 from sources import Termin, Warnung
@@ -133,6 +134,7 @@ class Seite:
     kalender: str = ""               # Feiertag / Schulferien, z. B. "Weihnachtsferien ab 23.12."
     hinweise: list[tuple[str, bool]] = field(default_factory=list)  # (Text, hervorgehoben?)
     ausblick: list[Tag] = field(default_factory=list)  # naechste Tage (nur Startseite)
+    zeitraeume: list = field(default_factory=list)     # naechste Tageszeiten (Startseite abends)
 
 
 def _dauer(td) -> str:
@@ -150,9 +152,9 @@ def _zeilen(s: Seite) -> list[tuple[str, str, bool]]:
         eintraege.append(((rang, t.beginn if rang == 2 else tag_start), zeit, titel, False))
     for e in (s.himmel.ereignisse if s.himmel else []):
         if e.zeit is None:
-            eintraege.append(((0, tag_start), e.zeit_text or "ganzt.", e.text, True))
+            eintraege.append(((0, tag_start), e.zeit_text or "ganzt.", e.anzeige, True))
         else:
-            eintraege.append(((2, e.zeit), f"{e.zeit:%H:%M}", e.text, True))
+            eintraege.append(((2, e.zeit), f"{e.zeit:%H:%M}", e.anzeige, True))
     eintraege.sort(key=lambda x: x[0])  # stabil: Termine behalten ihre Reihenfolge
     return [(z, t, st) for _, z, t, st in eintraege]
 
@@ -341,6 +343,8 @@ def _wetterblock(c: Leinwand, s: Seite, M: int, y: float) -> float:
         g -= 2
     c.text(x, y + 166, c.kuerzen(text, c.w - M - x, g, True), g, True)
     details = []
+    if heute and gefuehlt_text(t.jetzt, t.gefuehlt):
+        details.append(gefuehlt_text(t.jetzt, t.gefuehlt))
     if t.regen >= 0.1:
         details.append(("noch " if t.rest else "") + f"{zahl(t.regen, 1 if t.regen < 10 else 0)} mm")
     elif t.stunden:
@@ -407,9 +411,13 @@ def _ausblick(c: Leinwand, x0: float, y: float, x1: float, tage: list[Tag]) -> N
 
 def _tageszeiten(c: Leinwand, x0: float, y: float, x1: float, t: Tag) -> None:
     """Morgens, mittags, abends: Symbol, Temperatur, Regen."""
-    _streifen(c, x0, y, x1, [(f"{z.name} {z.von}–{z.bis}", z.icon,
-                              grad(z.temp) if z.temp is not None else None, "", z.regen)
-                             for z in t.zeiten])
+    _zeitraeume(c, x0, y, x1, t.zeiten)
+
+
+def _zeitraeume(c: Leinwand, x0: float, y: float, x1: float, zeiten: list) -> None:
+    _streifen(c, x0, y, x1, [(z.titel or f"{z.name} {z.von}–{z.bis}", z.icon,
+                              grad(z.temp) if z.temp is not None else None, z.zusatz, z.regen)
+                             for z in zeiten])
 
 
 def _ereignis_zeit(e) -> str:
@@ -444,16 +452,18 @@ def tagesseite(s: Seite, w: int, h: int) -> Image.Image:
     if s.verlauf is not None and s.himmel and s.himmel.ereignisse:
         y += 4
         for e in s.himmel.ereignisse[:2]:
-            _zeile(c, M, M + 92, y + 26, _ereignis_zeit(e), e.text, True, 20, 22, w, M)
+            _zeile(c, M, M + 92, y + 26, _ereignis_zeit(e), e.anzeige, True, 20, 22, w, M)
             y += 34
         y += 10
         c.linie(M, y, w - M, y)
 
     # Unterer Block (von unten nach oben): Fusszeile, Ausblick, Pollen, Anziehen
     unten = h - 50
-    if s.ausblick or (s.verlauf is not None and t.zeiten and t.tmax is not None):
+    if s.zeitraeume or s.ausblick or (s.verlauf is not None and t.zeiten and t.tmax is not None):
         unten -= 100
-        if s.ausblick:
+        if s.zeitraeume:
+            _zeitraeume(c, M, unten + 4, w - M, s.zeitraeume)
+        elif s.ausblick:
             _ausblick(c, M, unten + 4, w - M, s.ausblick)
         else:
             _tageszeiten(c, M, unten + 4, w - M, t)
@@ -538,13 +548,14 @@ def _verlauf(c: Leinwand, x0: float, y0: float, x1: float, y1: float,
     # --- Temperaturskala (links) mit Gitterlinien
     temps = [(h.t, h.temp) for h, _, _ in pkt if h.temp is not None]
     lo, hi_ = min(v for _, v in temps), max(v for _, v in temps)
+    lo_echt = lo
     if hi_ - lo < MIN_SPANNE:   # kleine Schwankungen nicht aufblasen
         mitte = (lo + hi_) / 2
         lo, hi_ = mitte - MIN_SPANNE / 2, mitte + MIN_SPANNE / 2
-    max_linien = max(2, int((p_y1 - p_y0) // 30))
+    max_linien = min(6, max(2, int((p_y1 - p_y0) // 30)))   # ruhige Achse: hoechstens 7 Linien
     for schritt in (1, 2, 5, 10, 20):
         a = math.floor(lo / schritt) * schritt
-        if lo - a < 0.4 * schritt:
+        if lo_echt - a < 0.4 * schritt:
             a -= schritt          # Platz fuer die Tiefstwert-Beschriftung unter der Kurve
         b = max(math.ceil(hi_ / schritt) * schritt, a + schritt)
         if (b - a) / schritt <= max_linien:
@@ -568,7 +579,7 @@ def _verlauf(c: Leinwand, x0: float, y0: float, x1: float, y1: float,
         wert = oben_mm * k / 2
         yy = p_y1 - (p_y1 - p_y0) * k / 2
         c.linie(px1, yy, px1 + 4, yy, MITTEL, 1)
-        c.text(px1 + 8, yy + 6, f"{zahl(wert, 1 if wert % 1 else 0)} mm", 14, False, MITTEL, "ls")
+        c.text(px1 + 8, yy + 6, f"{zahl(wert, 1 if wert % 1 else 0)} mm/h", 14, False, MITTEL, "ls")
     for t, v in mm:
         if v < 0.05:
             continue
@@ -647,8 +658,9 @@ def nachtseite(s: Seite, w: int, h: int, morgen: Seite | None) -> Image.Image:
             wann = "Heute früh" if gleich else "Morgen früh"
             y += 30
             b = c.text(M, y, f"{wann} 6–9 Uhr:", 26, False, DUNKEL)
-            c.text(M + b + 10, y, c.kuerzen(f"{grad(t7.temp)} · {text}", w - 2 * M - b - 10, 26, True),
-                   26, True)
+            gef = gefuehlt_text(t7.temp, gefuehlt(t7.temp, t7.wind) if t7.temp is not None else None)
+            c.text(M + b + 10, y, c.kuerzen(f"{grad(t7.temp)}{f' ({gef})' if gef else ''} · {text}",
+                                            w - 2 * M - b - 10, 26, True), 26, True)
             y += 14
         if morgen.hinweise:
             y += 8
@@ -661,10 +673,12 @@ def nachtseite(s: Seite, w: int, h: int, morgen: Seite | None) -> Image.Image:
             y += 32
         planeten = []
         if s.himmel and s.himmel.spaet and not gleich:
-            planeten.append("Planeten heute Nacht: " + ", ".join(f"{a} ({b})" for a, b in s.himmel.spaet))
+            planeten.append("Planeten heute Nacht: " + ", ".join(f"{a} ({b})" for a, b in s.himmel.spaet)
+                            + (f" · {s.himmel.sicht_spaet}" if s.himmel.sicht_spaet else ""))
         if hi and hi.morgens:
             planeten.append(("morgen früh: " if planeten else "Planeten morgen früh: ")
-                            + ", ".join(f"{a} ({b})" for a, b in hi.morgens))
+                            + ", ".join(f"{a} ({b})" for a, b in hi.morgens)
+                            + (f" · {hi.sicht_morgens}" if hi.sicht_morgens else ""))
         for z in c.umbrechen(planeten, w - 2 * M, 22)[:2]:
             c.text(M, y, c.kuerzen(z, w - 2 * M, 22), 22, False, DUNKEL)
             y += 32

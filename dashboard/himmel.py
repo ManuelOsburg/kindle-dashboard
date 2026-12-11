@@ -33,6 +33,11 @@ class Ereignis:
     zeit: datetime | None   # None = ganztaegig
     text: str
     zeit_text: str | None = None   # statt der Uhrzeit anzeigen, z. B. "nachts"
+    sicht: str = ""                # Bewoelkung laut Vorhersage, z. B. "bedeckt" (render.py)
+
+    @property
+    def anzeige(self) -> str:
+        return f"{self.text} · {self.sicht}" if self.sicht else self.text
 
 
 @dataclass
@@ -48,6 +53,8 @@ class Himmel:
     abends: list[tuple[str, str]] = field(default_factory=list)   # (Planet, Richtung)
     morgens: list[tuple[str, str]] = field(default_factory=list)
     spaet: list[tuple[str, str]] = field(default_factory=list)    # um 22 Uhr (Nachtseite)
+    sicht_spaet: str = ""         # Bewoelkung dazu (render.py), z. B. "bedeckt"
+    sicht_morgens: str = ""
     jahr: list[float] = field(default_factory=list)   # Tageslaenge in Stunden fuer jeden Tag des Jahres
 
     @property

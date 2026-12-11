@@ -19,6 +19,8 @@ WOLKEN_HEITER = 20
 GLAETTE_GRAD = 1       # Niederschlag bei hoechstens so viel Grad -> Glaettegefahr
 FROST_STARK = -10      # ab hier "Frost" hervorgehoben
 HITZE_GRAD = 30
+GEFUEHLT_AB = 2        # "gefuehlt" erst zeigen, wenn es mindestens so viel kaelter wirkt (K)
+ABEND_AB = 15          # ab dieser Stunde zeigt die Startseite die naechsten Tageszeiten statt Tage
 BOEEN_HINWEIS = 50     # km/h; ab BOEEN_STARK hervorgehoben
 BOEEN_STARK = 75
 POLLEN_HINWEIS = 4     # Rang 4 = DWD-Stufe 2 "mittel"; ab 5 hervorgehoben
@@ -136,6 +138,8 @@ class Tageszeit:
     icon: str | None = None
     temp: float | None = None
     regen: float = 0.0
+    titel: str = ""     # Ueberschrift statt "Name von-bis", z. B. "Heute Abend 17–22"
+    zusatz: str = ""    # klein hinter der Temperatur, z. B. "min."
 
 
 @dataclass
@@ -151,6 +155,7 @@ class Tag:
     icon: str | None = None
     text: str = ""
     zeiten: list[Tageszeit] = field(default_factory=list)
+    gefuehlt: float | None = None   # heute: gefuehlte Temperatur (Windchill) jetzt
     rest: bool = False          # Werte gelten fuer den Rest des Tages (heute ab jetzt)
     basis: list[Stunde] = field(default_factory=list)  # ausgewertete Stunden
 
@@ -196,9 +201,12 @@ def tag_auswerten(stunden: list[Stunde], datum: date, jetzt: datetime | None,
     tag.regen_wkt = max(wkt) if wkt else None
     boeen = [h.boeen for h in tags if h.boeen is not None]
     tag.boeen = max(boeen) if boeen else None
-    # Tagessymbol fuer die helle Tageszeit (Nachtstunden nur, wenn sonst nichts da ist)
-    tag.icon, tag.text = zusammenfassen([h for h in tags if hell(h.t)] or tags or basis,
-                                        lambda t: True)
+    # Tagessymbol fuer die helle Tageszeit; ist sie (heute abends) vorbei, gilt die Nacht
+    hell_h = [h for h in tags if hell(h.t)]
+    if hell_h:
+        tag.icon, tag.text = zusammenfassen(hell_h, lambda t: True)
+    else:
+        tag.icon, tag.text = zusammenfassen(tags or basis, hell)
     # Niederschlag von 6 bis 22 Uhr (im Winter auch nach Sonnenuntergang) mit Uhrzeit
     fenster = [h for h in tags if not (tag.rest and h.t <= ab)]
     nass = [h for h in fenster if symbol_stunde(h, False) in NASS]
@@ -212,11 +220,18 @@ def tag_auswerten(stunden: list[Stunde], datum: date, jetzt: datetime | None,
             art = max(("snow", "sleet", "hail", "rain"), key=lambda a: (c[a], a != "rain"))
             regen = " ".join(x for x in (zeit, NAME[art]) if x)
             tag.text = f"{tag.text}, {regen}" if tag.text else regen
-            tag.icon = "hail" if art == "hail" else f"{art}-showers-day"
+            # Sonne/Mond nur, wenn der Himmel sonst nicht bedeckt ist
+            if art == "hail":
+                tag.icon = "hail"
+            elif (tag.icon or "").startswith(("partly-cloudy", "mostly-clear", "clear")):
+                tag.icon = f"{art}-showers-" + ("night" if tag.icon.endswith("-night") else "day")
+            else:
+                tag.icon = art
     if jetzt is not None and jetzt.date() == datum:
         aktuell = [h for h in hs if h.t <= jetzt]
         if aktuell and aktuell[-1].temp is not None:
             tag.jetzt = aktuell[-1].temp
+            tag.gefuehlt = gefuehlt(aktuell[-1].temp, aktuell[-1].wind)
     for name, von, bis in (("Morgens", 6, 11), ("Mittags", 11, 16), ("Abends", 16, 22)):
         z = Tageszeit(name, von, bis)
         teil = [h for h in hs if von <= h.t.hour < bis]
@@ -228,6 +243,51 @@ def tag_auswerten(stunden: list[Stunde], datum: date, jetzt: datetime | None,
             z.regen = sum(h.regen for h in hs if von < h.t.hour <= bis)
         tag.zeiten.append(z)
     return tag
+
+
+def gefuehlt_text(temp: float | None, gef: float | None) -> str:
+    """'gefuehlt -3°', wenn es deutlich kaelter wirkt (sonst leer)."""
+    if temp is None or gef is None or round(gef) > round(temp) - GEFUEHLT_AB:
+        return ""
+    return f"gefühlt {grad(gef)}"
+
+
+def naechste_zeitraeume(stunden: list[Stunde], jetzt: datetime, hell: Hell = _hell_standard,
+                        anzahl: int = 3) -> list[Tageszeit]:
+    """Die naechsten Tageszeiten ab jetzt (fuer die Startseite am Nachmittag/Abend):
+    z. B. Heute Abend, Nachts, Morgen frueh. Nachts zaehlt der Tiefstwert."""
+    raster = (("Morgens", "früh", 6, 11), ("Mittags", "Mittag", 11, 16),
+              ("Abends", "Abend", 16, 22), ("Nachts", "Nacht", 22, 30))
+    tag0 = jetzt.replace(hour=0, minute=0, second=0, microsecond=0)
+    ab = jetzt.replace(minute=0, second=0, microsecond=0)
+    alle = {h.t: h for h in stunden}
+    ergebnis: list[Tageszeit] = []
+    for d in range(3):
+        for name, wort, von, bis in raster:
+            t0 = tag0 + timedelta(days=d, hours=von)
+            t1 = tag0 + timedelta(days=d, hours=bis)
+            if t1 - ab < timedelta(hours=2):      # (fast) vorbei
+                continue
+            t0 = max(t0, ab)
+            teil = [h for t, h in sorted(alle.items()) if t0 <= t < t1]
+            if not teil:
+                return ergebnis
+            vorn = "Heute" if d == 0 else "Morgen" if d == 1 else WOCHENTAGE[(jetzt.weekday() + d) % 7][:2]
+            titel = "Nachts" if name == "Nachts" else f"{vorn} {wort}"
+            z = Tageszeit(name, t0.hour, bis % 24, titel=f"{titel} {t0.hour}–{bis % 24}")
+            z.icon, _ = zusammenfassen(teil, hell)
+            t = [h.temp for h in teil if h.temp is not None]
+            if t:
+                if name == "Nachts":
+                    z.temp, z.zusatz = min(t), "min."
+                else:
+                    z.temp = max(t) if name == "Mittags" else sum(t) / len(t)
+            # Niederschlag gilt fuer die Stunde vor dem Zeitstempel
+            z.regen = sum(h.regen for t, h in alle.items() if t0 < t <= t1)
+            ergebnis.append(z)
+            if len(ergebnis) == anzahl:
+                return ergebnis
+    return ergebnis
 
 
 def hinweise(tag: Tag, uv: int | None = None, luft=None,

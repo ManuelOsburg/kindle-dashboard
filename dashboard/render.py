@@ -20,7 +20,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from himmel import berechnen as himmel_berechnen
-from analysis import (WOCHENTAGE, anziehen, hinweise, symbol_stunde, tag_auswerten,
+from analysis import (ABEND_AB, WOCHENTAGE, WOLKEN_BEDECKT, WOLKEN_HEITER, WOLKEN_WOLKIG,
+                      anziehen, hinweise, naechste_zeitraeume, symbol_stunde, tag_auswerten,
                       warnungen_fuer_tag)
 from layout import Seite, nachtseite, tagesseite
 from sources import (TZ, ferien_feiertage, luft_uba, pollen_dwd, termine_ical, uv_dwd,
@@ -158,6 +159,29 @@ def main(argv: list[str] | None = None) -> int:
         if himmel[d].untergang and n and n.aufgang:
             naechte.append((himmel[d].untergang, n.aufgang))
 
+    # Bewoelkung zu Himmelsereignissen und Planeten (nur im Vorhersagezeitraum)
+    wolken_h = {h.t: h.wolken for h in stunden if h.wolken is not None}
+
+    def sicht(von: datetime, bis: datetime) -> str:
+        w = [v for t, v in wolken_h.items() if von <= t <= bis]
+        if not w:
+            return ""
+        m = sum(w) / len(w)
+        return ("bedeckt" if m >= WOLKEN_BEDECKT else "wolkig" if m >= WOLKEN_WOLKIG
+                else "meist klar" if m >= WOLKEN_HEITER else "klar")
+
+    for d, hi in himmel.items():
+        abend = datetime.combine(d, datetime.min.time(), TZ).replace(hour=22)
+        for e in hi.ereignisse:
+            if e.zeit is not None:
+                e.sicht = sicht(e.zeit - timedelta(hours=1), e.zeit + timedelta(hours=1))
+            elif e.zeit_text == "nachts":
+                e.sicht = sicht(abend, abend + timedelta(hours=6))
+        if hi.spaet:
+            hi.sicht_spaet = sicht(abend - timedelta(hours=1), abend + timedelta(hours=1))
+        if hi.morgens and hi.aufgang:
+            hi.sicht_morgens = sicht(hi.aufgang - timedelta(hours=2), hi.aufgang)
+
     # --- Seiten bauen
     seiten: list[Seite] = []
     alle = [tag_auswerten(stunden, heute + timedelta(days=i), jetzt if i == 0 else None, hell)
@@ -183,6 +207,8 @@ def main(argv: list[str] | None = None) -> int:
             kalender=kalendertext(datum),
             hinweise=hinweise(tag, uv.get(datum), luft if i == 0 else None, pollen.get(datum, [])),
             ausblick=alle[1:4] if i == 0 and anz.get("ausblick", True) else [],
+            zeitraeume=naechste_zeitraeume(stunden, jetzt, hell)
+            if i == 0 and jetzt.hour >= ABEND_AB else [],
             verlauf=None if mitte == "termine" else (
                 jetzt.replace(minute=0, second=0, microsecond=0) if i == 0
                 else start.replace(hour=6), symbole, naechte),

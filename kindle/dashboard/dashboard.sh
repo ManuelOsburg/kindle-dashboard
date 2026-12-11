@@ -29,6 +29,7 @@ SEITEN=4       # Anzahl der Tagesseiten tag0.png ... tag3.png
 WACH=120       # Sekunden wach nach Druck auf die Ein/Aus-Taste (jede Beruehrung verlaengert)
 MINUTE=3       # Weckzeit: so viele Minuten nach jeder vollen Stunde
 AKKU_WARNUNG=15
+ALT_STUNDEN=3  # Hinweis, wenn das Bild auf dem Server aelter ist (GitHub erneuert nicht)
 
 # Steckt ein USB-Kabel? Gemessen: powerd isCharging springt 0 -> 1, der Akkustatus wechselt
 # von "Discharging" auf "Charging"/"Full".
@@ -107,6 +108,7 @@ wecker_aus() { for r in $RTCS; do echo 0 >"$r/wakealarm" 2>/dev/null; done; }
 # --- Bilder holen -----------------------------------------------------------------
 QUELLE=$D/bilder
 HOLFEHLER=0
+LETZT_OK=""    # Uhrzeit des letzten erfolgreichen Abrufs (nur im Speicher)
 
 holen() {
     if [ -z "$SERVER" ]; then
@@ -133,7 +135,8 @@ holen() {
         # (im Schlaftest erst nach 3-4 s): bis zum ersten Erfolg mehrfach versuchen
         versuch=0
         while :; do
-            err=$(curl -fsS -m 15 -o "$BILD/$f.neu" "$SERVER/$f.png" 2>&1)
+            # -R: Dateizeit = Last-Modified des Servers (fuer den Hinweis "Bild veraltet")
+            err=$(curl -fsSR -m 15 -o "$BILD/$f.neu" "$SERVER/$f.png" 2>&1)
             code=$?
             [ $code -eq 0 ] && [ "$(wc -c <"$BILD/$f.neu" 2>/dev/null)" -gt 1000 ] && break
             versuch=$((versuch + 1))
@@ -154,19 +157,34 @@ holen() {
         fi
     done
     HOLFEHLER=$fehler
+    [ $n -gt 0 ] && LETZT_OK=$(date '+%H:%M')
     log "geholt: $n Bilder, $fehler Fehler (WLAN $ws nach $i s)${meldung:+ - $meldung}"
+}
+
+# Alter des angezeigten Bildes in Stunden (leer, wenn die Dateizeit nicht lesbar ist)
+bild_alter() {
+    m=$(date -r "$1" +%s 2>/dev/null || stat -c %Y "$1" 2>/dev/null)
+    [ -n "$m" ] || return
+    echo $(( ($(date +%s) - m) / 3600 ))
 }
 
 anzeigen_regulaer() {
     zeige "$QUELLE/aktuell.png"
     a=$(akku)
+    text=""
     if [ "$HOLFEHLER" -gt 0 ] && [ ! -s "$QUELLE/aktuell.png" ]; then
-        hinweis "Keine Verbindung zum Server"
+        text="Keine Verbindung zum Server"
     elif [ "$HOLFEHLER" -gt 0 ]; then
-        hinweis "Server nicht erreichbar - altes Bild"
-    elif [ -n "$a" ] && [ "$a" -le "$AKKU_WARNUNG" ] 2>/dev/null; then
-        hinweis "Akku $a % - bitte laden"
+        if [ -n "$LETZT_OK" ]; then text="Keine neuen Daten seit $LETZT_OK"
+        else text="Server nicht erreichbar - altes Bild"; fi
+    elif [ -n "$SERVER" ]; then
+        alt=$(bild_alter "$QUELLE/aktuell.png")
+        [ -n "$alt" ] && [ "$alt" -ge "$ALT_STUNDEN" ] && text="Bild ist $alt Stunden alt"
     fi
+    if [ -n "$a" ] && [ "$a" -le "$AKKU_WARNUNG" ] 2>/dev/null; then
+        if [ -n "$text" ]; then text="$text - Akku $a %"; else text="Akku $a % - bitte laden"; fi
+    fi
+    [ -n "$text" ] && hinweis "$text"
 }
 
 # --- Schlafen -----------------------------------------------------------------------
@@ -294,7 +312,8 @@ blaettern() {
     kill -9 $TPID 2>/dev/null
     exec 3<&-
     log "blaettern beendet: $runden Durchlaeufe, $tipps Beruehrungen, Seite $p"
-    [ $p -ge 0 ] || [ "$oben" = 1 ] && zeige "$QUELLE/aktuell.png"
+    # zurueck zum aktuellen Bild, mit Hinweiszeile (Akku, Verbindung)
+    [ $p -ge 0 ] || [ "$oben" = 1 ] && anzeigen_regulaer
     return 0
 }
 
