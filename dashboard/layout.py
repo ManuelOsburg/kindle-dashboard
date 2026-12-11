@@ -221,21 +221,21 @@ def _termintext(t: Termin, tag: date) -> tuple[str, str]:
     return f"{t.beginn:%H:%M}", t.titel
 
 
-def _himmel_spalte(c: Leinwand, s: Seite, rechts: float, y: float) -> None:
-    """Rechte Spalte neben der grossen Temperatur: Sonnenauf-/-untergang, Tageslaenge und
-    ihr Verlauf uebers Jahr (Punkt = dieser Tag)."""
+def _himmel_spalte(c: Leinwand, s: Seite, links: float, rechts: float, y: float) -> None:
+    """Rechte Spalte neben der grossen Temperatur (hoechstens 240 px breit, nicht links von
+    'links'): Sonnenauf-/-untergang, Tageslaenge, deren Verlauf uebers Jahr (Punkt = dieser Tag)."""
     hi = s.himmel
     if not hi or not (hi.aufgang and hi.untergang):
         return
+    x0 = max(links, rechts - 240)
     t1 = f"{hi.aufgang:%H:%M} – {hi.untergang:%H:%M}"
-    b = c.text(rechts, y + 32, t1, 24, True, SCHWARZ, "rs")
-    c.symbol("clear-day", rechts - b - 44, y + 4, 38)
+    b = c.text(rechts, y + 28, t1, 24, True, SCHWARZ, "rs")
+    c.symbol("clear-day", rechts - b - 44, y, 38)
     dm = round(hi.aenderung.total_seconds() / 60)
     zusatz = f" · {'+' if dm > 0 else '−'}{abs(dm)} min" if dm else ""
-    if hi.jahr:
-        _jahreskurve(c, rechts - 200, y + 46, rechts, y + 80, hi.jahr, s.datum.timetuple().tm_yday - 1)
-    # Bildunterschrift unter dem Punkt (der Punkt steht fuer diesen Tag)
-    c.text(rechts, y + 105, "Tag " + _dauer(hi.tageslaenge) + zusatz, 18, False, DUNKEL, "rs")
+    c.text(rechts, y + 58, "Tag " + _dauer(hi.tageslaenge) + zusatz, 20, False, DUNKEL, "rs")
+    if hi.jahr and rechts - x0 >= 140:
+        _jahreskurve(c, x0, y + 76, rechts, y + 120, hi.jahr, s.datum.timetuple().tm_yday - 1)
 
 
 def _jahreskurve(c: Leinwand, x0: float, y0: float, x1: float, y1: float,
@@ -250,10 +250,10 @@ def _jahreskurve(c: Leinwand, x0: float, y0: float, x1: float, y1: float,
         return f"{m // 60} h {m % 60:02d}"
 
     oben, unten = hm(hi_), hm(lo)
-    lb = max(c.breite(oben, 13), c.breite(unten, 13))
-    c.text(x0 + lb, y0 + 5, oben, 13, False, MITTEL, "rs")
-    c.text(x0 + lb, y1 + 5, unten, 13, False, MITTEL, "rs")
-    x0 += lb + 8
+    lb = max(c.breite(oben, 15), c.breite(unten, 15))
+    c.text(x0 + lb, y0 + 5, oben, 15, False, MITTEL, "rs")
+    c.text(x0 + lb, y1 + 5, unten, 15, False, MITTEL, "rs")
+    x0 += lb + 10
 
     def P(i: int) -> tuple[float, float]:
         return (x0 + i / (n - 1) * (x1 - x0), y1 - (werte[i] - lo) / (hi_ - lo) * (y1 - y0))
@@ -321,22 +321,25 @@ def _wetterblock(c: Leinwand, s: Seite, M: int, y: float) -> float:
     t = s.tag
     heute = t.jetzt is not None
     gross = t.jetzt if heute else t.tmax
-    _himmel_spalte(c, s, c.w - M, y + 8)
     if gross is None:   # keine Daten (z. B. jenseits des Vorhersagezeitraums)
+        _himmel_spalte(c, s, M + 340, c.w - M, y + 8)
         c.text(M, y + 50, "Keine Vorhersage", 36, True, DUNKEL)
-        return y + 80
+        return y + 150
     c.symbol(t.icon, M - 6, y, 150)
     x = M + 172
     c.text(x + 2, y + 16, "JETZT" if heute else "HÖCHSTWERT", 16, True, MITTEL, sperrung=2)
     bt = c.text(x, y + 102, grad(gross), 100, True)
     x2 = x + bt + 20
+    b2 = 0.0
     if heute:
-        c.text(x2, y + 60, f"max. {grad(t.tmax)}", 26, False, DUNKEL)
-    c.text(x2, y + 98, f"min. {grad(t.tmin)}", 26, False, DUNKEL)
+        b2 = c.text(x2, y + 60, f"max. {grad(t.tmax)}", 26, False, DUNKEL)
+    b2 = max(b2, c.text(x2, y + 98, f"min. {grad(t.tmin)}", 26, False, DUNKEL))
+    # rechte Spalte ueber die Hoehe von Symbol und Zahl; der Wettertext steht darunter
+    _himmel_spalte(c, s, x2 + b2 + 32, c.w - M, y + 8)
     text, g = t.text or "–", 30
     while g > 22 and c.breite(text, g, True) > c.w - M - x:
         g -= 2
-    c.text(x, y + 144, c.kuerzen(text, c.w - M - x, g, True), g, True)
+    c.text(x, y + 166, c.kuerzen(text, c.w - M - x, g, True), g, True)
     details = []
     if t.regen >= 0.1:
         details.append(("noch " if t.rest else "") + f"{zahl(t.regen, 1 if t.regen < 10 else 0)} mm")
@@ -345,8 +348,8 @@ def _wetterblock(c: Leinwand, s: Seite, M: int, y: float) -> float:
     # Regenrisiko nur, wenn wenig Regen erwartet wird (sonst sagt die Menge mehr)
     if t.regen_wkt is not None and t.regen_wkt >= 20 and t.regen < 1.0:
         details.append(f"Regenrisiko {t.regen_wkt} %")
-    c.text(x, y + 178, c.kuerzen(" · ".join(details), c.w - x - M, 24), 24, False, DUNKEL)
-    return y + 196
+    c.text(x, y + 198, c.kuerzen(" · ".join(details), c.w - x - M, 24), 24, False, DUNKEL)
+    return y + 214
 
 
 def _hinweise(c: Leinwand, x: float, y: float, liste: list[tuple[str, bool]], max_x: float,
