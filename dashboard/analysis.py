@@ -196,8 +196,14 @@ def tag_auswerten(stunden: list[Stunde], datum: date, jetzt: datetime | None,
     temps_tag = [h.temp for h in tags if h.temp is not None] or temps
     if temps:
         tag.tmin, tag.tmax = min(temps), max(temps_tag)
-    # Niederschlag gilt fuer die Stunde vor dem Zeitstempel: heute nur, was noch faellt
-    regen_h = [h for h in basis if not (tag.rest and h.t <= ab)]
+    # Niederschlag gilt fuer die Stunde vor dem Zeitstempel: der Tag (0-24 Uhr) umfasst die
+    # Zeitstempel 1 Uhr bis 24 Uhr (= 0 Uhr des Folgetags); heute nur, was ab dieser Stunde faellt
+    if hs:
+        t0 = hs[0].t.replace(hour=0, minute=0, second=0, microsecond=0)
+        t1 = t0 + timedelta(days=1)
+        regen_h = [h for h in stunden if t0 < h.t <= t1 and not (tag.rest and h.t <= ab)]
+    else:
+        regen_h = []
     tag.regen = sum(h.regen for h in regen_h)
     sonne = [h.sonne for h in regen_h if h.sonne is not None]   # gilt wie Regen fuer die Stunde davor
     tag.sonne = sum(sonne) / 60 if sonne else None
