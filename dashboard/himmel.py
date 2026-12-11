@@ -48,6 +48,7 @@ class Himmel:
     abends: list[tuple[str, str]] = field(default_factory=list)   # (Planet, Richtung)
     morgens: list[tuple[str, str]] = field(default_factory=list)
     spaet: list[tuple[str, str]] = field(default_factory=list)    # um 22 Uhr (Nachtseite)
+    jahr: list[float] = field(default_factory=list)   # Tageslaenge in Stunden fuer jeden Tag des Jahres
 
     @property
     def planeten_text(self) -> str:
@@ -120,6 +121,36 @@ def _sternschnuppen(datei: Path, von: date, bis: date) -> list[tuple[datetime | 
             rate = f" · bis {e['zhr']}/h" if e.get("zhr") else ""
             ergebnis.append((None, tag, f"Sternschnuppen: {e['name']}{rate}"))
     return ergebnis
+
+
+def tageslaengen(lat: float, lon: float, jahr: int, cache: Path) -> list[float]:
+    """Tageslaenge (Sonnenauf- bis -untergang) in Stunden fuer jeden Tag eines Jahres;
+    zwischengespeichert, weil sie sich nicht aendert."""
+    import json
+    datei = cache / f"tageslaenge-{jahr}-{lat:.2f}-{lon:.2f}.json"
+    try:
+        return json.loads(datei.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
+    from skyfield import almanac
+    from skyfield.api import wgs84
+    ts, eph = _laden(cache)
+    beobachter = eph["earth"] + wgs84.latlon(lat, lon)
+    a = datetime(jahr, 1, 1, tzinfo=TZ)
+    b = datetime(jahr + 1, 1, 1, tzinfo=TZ)
+    auf_t, auf_ok = almanac.find_risings(beobachter, eph["sun"], ts.from_datetime(a), ts.from_datetime(b))
+    unter_t, unter_ok = almanac.find_settings(beobachter, eph["sun"], ts.from_datetime(a), ts.from_datetime(b))
+    auf = {x.astimezone(TZ).date(): x.astimezone(TZ) for x, ok in zip(auf_t, auf_ok) if ok}
+    unter = {x.astimezone(TZ).date(): x.astimezone(TZ) for x, ok in zip(unter_t, unter_ok) if ok}
+    werte, d = [], a.date()
+    while d.year == jahr:
+        werte.append(round((unter[d] - auf[d]).total_seconds() / 3600, 4) if d in auf and d in unter else 0.0)
+        d += timedelta(days=1)
+    try:
+        datei.write_text(json.dumps(werte), encoding="utf-8")
+    except OSError:
+        pass
+    return werte
 
 
 def berechnen(lat: float, lon: float, start: date, tage: int, cache: Path) -> dict[date, Himmel]:
@@ -198,6 +229,7 @@ def berechnen(lat: float, lon: float, start: date, tage: int, cache: Path) -> di
         return liste
 
     ergebnis: dict[date, Himmel] = {}
+    jahre: dict[int, list[float]] = {}
     for i in range(tage):
         d = start + timedelta(days=i)
         a, b = mitternacht(d), mitternacht(d + timedelta(days=1))
@@ -215,6 +247,9 @@ def berechnen(lat: float, lon: float, start: date, tage: int, cache: Path) -> di
         )
         # Planeten: abends 1 h nach Sonnenuntergang (fruehestens 18 Uhr),
         # morgens 1 h vor Sonnenaufgang (nur wenn das nach 6 Uhr ist)
+        if d.year not in jahre:
+            jahre[d.year] = tageslaengen(lat, lon, d.year, cache)
+        ergebnis[d].jahr = jahre[d.year]
         if d in unter:
             ergebnis[d].abends = sichtbar(max(unter[d] + timedelta(hours=1), a.replace(hour=18)))
             ergebnis[d].spaet = sichtbar(max(unter[d] + timedelta(hours=1), a.replace(hour=22)))

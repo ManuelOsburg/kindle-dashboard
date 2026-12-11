@@ -222,19 +222,49 @@ def _termintext(t: Termin, tag: date) -> tuple[str, str]:
 
 
 def _himmel_spalte(c: Leinwand, s: Seite, rechts: float, y: float) -> None:
-    """Sonne und Mond rechtsbuendig (rechte Spalte neben der grossen Temperatur)."""
+    """Rechte Spalte neben der grossen Temperatur: Sonnenauf-/-untergang, Tageslaenge und
+    ihr Verlauf uebers Jahr (Punkt = dieser Tag)."""
+    hi = s.himmel
+    if not hi or not (hi.aufgang and hi.untergang):
+        return
+    t1 = f"{hi.aufgang:%H:%M} – {hi.untergang:%H:%M}"
+    b = c.text(rechts, y + 32, t1, 24, True, SCHWARZ, "rs")
+    c.symbol("clear-day", rechts - b - 44, y + 4, 38)
+    dm = round(hi.aenderung.total_seconds() / 60)
+    zusatz = f" · {'+' if dm > 0 else '−'}{abs(dm)} min" if dm else ""
+    c.text(rechts, y + 62, "Tag " + _dauer(hi.tageslaenge) + zusatz, 18, False, DUNKEL, "rs")
+    if hi.jahr:
+        _jahreskurve(c, rechts - 196, y + 72, rechts, y + 100, hi.jahr, s.datum.timetuple().tm_yday - 1)
+
+
+def _jahreskurve(c: Leinwand, x0: float, y0: float, x1: float, y1: float,
+                 werte: list[float], heute: int) -> None:
+    """Kleine Kurve der Tageslaenge Januar bis Dezember mit Punkt fuer den Tag;
+    feine Striche an den Monatsanfaengen."""
+    lo, hi_ = min(werte), max(werte)
+    n = len(werte)
+
+    def P(i: int) -> tuple[float, float]:
+        return (x0 + i / (n - 1) * (x1 - x0), y1 - (werte[i] - lo) / (hi_ - lo) * (y1 - y0))
+
+    c.linie(x0, y1 + 3, x1, y1 + 3, HELL, 1)
+    for m in range(12):   # Monatsanfaenge
+        i = (date(2001, m + 1, 1) - date(2001, 1, 1)).days
+        x = x0 + i / (n - 1) * (x1 - x0)
+        c.linie(x, y1 + 3, x, y1 + 7, HELL, 1)
+    c.d.line([(P(i)[0] * S, P(i)[1] * S) for i in range(n)], fill=DUNKEL, width=2 * S, joint="curve")
+    x, yy = P(min(max(heute, 0), n - 1))
+    r = 6
+    c.d.ellipse(((x - r) * S, (yy - r) * S, (x + r) * S, (yy + r) * S), fill=SCHWARZ, outline=WEISS, width=2 * S)
+
+
+def _mond_kopf(c: Leinwand, s: Seite, rechts: float, grundlinie: float) -> None:
+    """Mondphase rechts in der Kopfzeile."""
     hi = s.himmel
     if not hi:
         return
-    if hi.aufgang and hi.untergang:
-        t1 = f"{hi.aufgang:%H:%M} – {hi.untergang:%H:%M}"
-        b = c.text(rechts, y + 32, t1, 24, True, SCHWARZ, "rs")
-        c.symbol("clear-day", rechts - b - 44, y + 4, 38)
-        dm = round(hi.aenderung.total_seconds() / 60)
-        zusatz = f" · {'+' if dm > 0 else '−'}{abs(dm)} min" if dm else ""
-        c.text(rechts, y + 62, _dauer(hi.tageslaenge) + zusatz, 18, False, DUNKEL, "rs")
-    b = c.text(rechts, y + 100, hi.mond_text, 18, False, DUNKEL, "rs")
-    c.mond(rechts - b - 36, y + 79, 28, hi.mond_winkel)
+    b = c.text(rechts, grundlinie, hi.mond_text, 20, False, DUNKEL, "rs")
+    c.mond(rechts - b - 38, grundlinie - 24, 30, hi.mond_winkel)
 
 
 def _pollen(c: Leinwand, x: float, y: float, pollen: list) -> None:
@@ -259,7 +289,8 @@ def _kopf(c: Leinwand, s: Seite, M: int, y: float) -> float:
     datum = f"{s.datum.day}. {MONATE[s.datum.month - 1]}"
     if s.titel != wt:
         datum = f"{wt}, {datum}"
-    frei = w - 2 * M
+    mond_b = c.breite(s.himmel.mond_text, 20) + 46 if s.himmel else 0
+    frei = w - 2 * M - mond_b
     tg = 50
     bt = c.breite(s.titel, tg, True)
     dg = 28
@@ -267,6 +298,7 @@ def _kopf(c: Leinwand, s: Seite, M: int, y: float) -> float:
         dg -= 2
     c.text(M - 2, y + 46, s.titel, tg, True)
     c.text(M + bt + 16, y + 46, c.kuerzen(datum, frei - bt - 16, dg), dg, False, DUNKEL)
+    _mond_kopf(c, s, w - M, y + 44)
     if s.kalender:
         c.text(M, y + 84, c.kuerzen(s.kalender, frei, 22, True), 22, True, DUNKEL)
         return y + 104
