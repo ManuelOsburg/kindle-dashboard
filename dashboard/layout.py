@@ -232,17 +232,28 @@ def _himmel_spalte(c: Leinwand, s: Seite, rechts: float, y: float) -> None:
     c.symbol("clear-day", rechts - b - 44, y + 4, 38)
     dm = round(hi.aenderung.total_seconds() / 60)
     zusatz = f" · {'+' if dm > 0 else '−'}{abs(dm)} min" if dm else ""
-    c.text(rechts, y + 62, "Tag " + _dauer(hi.tageslaenge) + zusatz, 18, False, DUNKEL, "rs")
     if hi.jahr:
-        _jahreskurve(c, rechts - 196, y + 72, rechts, y + 100, hi.jahr, s.datum.timetuple().tm_yday - 1)
+        _jahreskurve(c, rechts - 200, y + 46, rechts, y + 80, hi.jahr, s.datum.timetuple().tm_yday - 1)
+    # Bildunterschrift unter dem Punkt (der Punkt steht fuer diesen Tag)
+    c.text(rechts, y + 105, "Tag " + _dauer(hi.tageslaenge) + zusatz, 18, False, DUNKEL, "rs")
 
 
 def _jahreskurve(c: Leinwand, x0: float, y0: float, x1: float, y1: float,
                  werte: list[float], heute: int) -> None:
-    """Kleine Kurve der Tageslaenge Januar bis Dezember mit Punkt fuer den Tag;
-    feine Striche an den Monatsanfaengen."""
+    """Kleine Kurve der Tageslaenge Januar bis Dezember mit Punkt fuer den Tag; links kuerzester
+    und laengster Tag als Achsenbeschriftung, feine Striche an den Monatsanfaengen."""
     lo, hi_ = min(werte), max(werte)
     n = len(werte)
+
+    def hm(stunden: float) -> str:
+        m = round(stunden * 60)
+        return f"{m // 60} h {m % 60:02d}"
+
+    oben, unten = hm(hi_), hm(lo)
+    lb = max(c.breite(oben, 13), c.breite(unten, 13))
+    c.text(x0 + lb, y0 + 5, oben, 13, False, MITTEL, "rs")
+    c.text(x0 + lb, y1 + 5, unten, 13, False, MITTEL, "rs")
+    x0 += lb + 8
 
     def P(i: int) -> tuple[float, float]:
         return (x0 + i / (n - 1) * (x1 - x0), y1 - (werte[i] - lo) / (hi_ - lo) * (y1 - y0))
