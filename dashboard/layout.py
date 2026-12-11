@@ -471,6 +471,8 @@ def _verlauf(c: Leinwand, x0: float, y0: float, x1: float, y1: float,
     max_linien = max(2, int((p_y1 - p_y0) // 30))
     for schritt in (1, 2, 5, 10, 20):
         a = math.floor(lo / schritt) * schritt
+        if lo - a < 0.4 * schritt:
+            a -= schritt          # Platz fuer die Tiefstwert-Beschriftung unter der Kurve
         b = max(math.ceil(hi_ / schritt) * schritt, a + schritt)
         if (b - a) / schritt <= max_linien:
             break
