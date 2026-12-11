@@ -116,25 +116,45 @@ holen() {
     QUELLE=$BILD
     mkdir -p "$BILD"
     i=0
-    while [ $i -lt 30 ]; do
-        [ "$(lipc-get-prop com.lab126.wifid cmState 2>/dev/null)" = CONNECTED ] && break
+    ws=""
+    while [ $i -lt 60 ]; do
+        ws=$(lipc-get-prop com.lab126.wifid cmState 2>/dev/null)
+        [ "$ws" = CONNECTED ] && break
         sleep 1
         i=$((i + 1))
     done
+    [ "$ws" = CONNECTED ] || log "WLAN nicht verbunden: cmState=${ws:-?}, wirelessEnable=$(lipc-get-prop com.lab126.cmd wirelessEnable 2>&1)"
     fehler=0
     n=0
+    netz=0      # 1, sobald ein Abruf geklappt hat
+    meldung=""
     for f in aktuell $(i=0; while [ $i -lt "$SEITEN" ]; do echo tag$i; i=$((i + 1)); done); do
-        if curl -fsS -m 20 --retry 2 --retry-connrefused -o "$BILD/$f.neu" "$SERVER/$f.png" 2>/dev/null \
-            && [ "$(wc -c <"$BILD/$f.neu")" -gt 1000 ]; then
+        # "WLAN verbunden" heisst noch nicht, dass Namensaufloesung/HTTPS schon gehen
+        # (im Schlaftest erst nach 3-4 s): bis zum ersten Erfolg mehrfach versuchen
+        versuch=0
+        while :; do
+            err=$(curl -fsS -m 15 -o "$BILD/$f.neu" "$SERVER/$f.png" 2>&1)
+            code=$?
+            [ $code -eq 0 ] && [ "$(wc -c <"$BILD/$f.neu" 2>/dev/null)" -gt 1000 ] && break
+            versuch=$((versuch + 1))
+            [ $netz -eq 1 ] && [ $versuch -ge 2 ] && break
+            [ $versuch -ge 6 ] && break
+            sleep 4
+        done
+        if [ $code -eq 0 ] && [ "$(wc -c <"$BILD/$f.neu" 2>/dev/null)" -gt 1000 ]; then
             mv "$BILD/$f.neu" "$BILD/$f.png"
             n=$((n + 1))
+            netz=1
         else
             rm -f "$BILD/$f.neu"
             fehler=$((fehler + 1))
+            meldung="$f: curl $code ${err}"
+            # schon das erste Bild ging nicht: kein Netz, Rest nicht versuchen (Akku)
+            [ $netz -eq 0 ] && { fehler=$((fehler + SEITEN)); break; }
         fi
     done
     HOLFEHLER=$fehler
-    log "geholt: $n Bilder, $fehler Fehler (WLAN nach $i s)"
+    log "geholt: $n Bilder, $fehler Fehler (WLAN $ws nach $i s)${meldung:+ - $meldung}"
 }
 
 anzeigen_regulaer() {
@@ -290,11 +310,14 @@ einstellungen
 log "=== Start (Server: ${SERVER:-keiner, Bilder aus $D/bilder}, timeout: $TO)"
 
 lipc-set-prop com.lab126.powerd preventScreenSaver 1 2>/dev/null
+# Erst holen, solange die Oberflaeche (framework) noch laeuft: beim ersten Test mit GitHub
+# war das WLAN nach "stop framework" 30 s lang nicht verbunden (Ursache ungeklaert)
+eips 2 38 "Dashboard: hole Bilder ..." >/dev/null 2>&1
+holen
 stop framework >/dev/null 2>&1
 stop pillow >/dev/null 2>&1
 sleep 1
 
-holen
 anzeigen_regulaer
 blaettern            # direkt nach dem Start kann man gleich blaettern
 
