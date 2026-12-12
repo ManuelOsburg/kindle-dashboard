@@ -112,9 +112,15 @@ akku() {
 led_log() {
     z=""
     for l in /sys/class/leds/*; do
-        [ -e "$l/brightness" ] || continue
-        tr=$(sed -n 's/.*\[\(.*\)\].*/\1/p' "$l/trigger" 2>/dev/null)
-        z="$z ${l##*/}=$(cat "$l/brightness" 2>/dev/null)${tr:+[$tr]}"
+        [ -d "$l" ] || continue
+        z="$z ${l##*/}:"
+        # alle lesbaren Einstellungen der Lampe (ohne uevent), z. B. brightness=15 trigger=none
+        for f in "$l"/*; do
+            [ -f "$f" ] && [ -r "$f" ] || continue
+            case "${f##*/}" in uevent) continue ;; esac
+            v=$(head -c 80 "$f" 2>/dev/null | tr '\n' ' ' | sed 's/ *$//')
+            z="$z ${f##*/}=${v:-?}"
+        done
     done
     log "LED $1:${z:- keine unter /sys/class/leds}"
 }
