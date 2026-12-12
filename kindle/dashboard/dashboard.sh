@@ -114,15 +114,16 @@ led_log() {
     for l in /sys/class/leds/*; do
         [ -d "$l" ] || continue
         z="$z ${l##*/}:"
-        # alle lesbaren Einstellungen der Lampe (ohne uevent), z. B. brightness=15 trigger=none
-        for f in "$l"/*; do
+        # brightness blieb bei allen Messungen 15; daher auch die Werte des Geraets
+        # (manual_mode, flash_param, ctrl laut Lampen-Test vom 12.12.)
+        for f in "$l"/brightness "$l"/device/manual_mode "$l"/device/flash_param "$l"/device/ctrl; do
             [ -f "$f" ] && [ -r "$f" ] || continue
-            case "${f##*/}" in uevent) continue ;; esac
             v=$(head -c 80 "$f" 2>/dev/null | tr '\n' ' ' | sed 's/ *$//')
             z="$z ${f##*/}=${v:-?}"
         done
     done
-    log "LED $1:${z:- keine unter /sys/class/leds}"
+    pzust=$(lipc-get-prop com.lab126.powerd state 2>/dev/null)   # nicht p: das ist die Seite
+    log "LED $1:${z:- keine unter /sys/class/leds} powerd=${pzust:-?}"
 }
 
 wecker_aus() { for r in $RTCS; do echo 0 >"$r/wakealarm" 2>/dev/null; done; }
@@ -319,6 +320,10 @@ blaettern() {
         kabel && kabel_ende
         if taste_gedrueckt; then
             log "Ein/Aus-Taste - zurueck in den Schlaf"
+            # Diagnose gruene Lampe: reagiert powerd auf die Taste? (kostet 3 s)
+            led_log "Taste"
+            sleep 3
+            led_log "Taste +3 s"
             break
         fi
         for e in $(beruehrungen); do
