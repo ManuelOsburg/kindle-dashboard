@@ -107,6 +107,18 @@ akku() {
     echo "${a%%%*}"
 }
 
+# Diagnose (nur lesen): Zustand der Status-Lampe(n) ins Log, z. B. "LED nach Abruf: name=255[none]".
+# Anlass: gruene Lampe leuchtete ohne Kabel minutenlang (2026-12-12), Ursache unbekannt.
+led_log() {
+    z=""
+    for l in /sys/class/leds/*; do
+        [ -e "$l/brightness" ] || continue
+        tr=$(sed -n 's/.*\[\(.*\)\].*/\1/p' "$l/trigger" 2>/dev/null)
+        z="$z ${l##*/}=$(cat "$l/brightness" 2>/dev/null)${tr:+[$tr]}"
+    done
+    log "LED $1:${z:- keine unter /sys/class/leds}"
+}
+
 wecker_aus() { for r in $RTCS; do echo 0 >"$r/wakealarm" 2>/dev/null; done; }
 
 # --- Bilder holen -----------------------------------------------------------------
@@ -168,6 +180,7 @@ holen() {
         BILD_ALT=$(bild_alter "$BILD/aktuell.png")
     fi
     log "geholt: $n Bilder, $fehler Fehler (WLAN $ws nach $i s)${meldung:+ - $meldung}"
+    led_log "nach Abruf"
 }
 
 # Alter eines Bildes in Stunden laut Dateizeit (curl -R: Last-Modified des Servers);
@@ -229,6 +242,7 @@ schlafen() {
         echo "$ziel" >"$r/wakealarm"
     done
     log "schlafe bis $(date -d "@$ziel" '+%H:%M' 2>/dev/null || echo "$ziel"), Akku $(akku) %"
+    led_log "vor Schlaf"
     sync
     t0=$(date +%s)
     echo mem >/sys/power/state
@@ -243,6 +257,7 @@ schlafen() {
     fi
     wecker_aus
     log "aufgewacht nach $dauer s: $WECKGRUND (rc=$rc)"
+    led_log "nach Aufwachen"
     if [ "$WECKGRUND" = fehler ] && [ "$dauer" -lt 5 ]; then
         # Schlafen ging nicht (z. B. USB angeschlossen) - kurz warten statt im Kreis zu laufen
         sleep 60
@@ -343,6 +358,7 @@ blaettern() {
     kill -9 $TPID 2>/dev/null
     exec 3<&-
     log "blaettern beendet: $runden Durchlaeufe, $tipps Beruehrungen, Seite $p"
+    led_log "nach Blaettern"
     # zurueck zum aktuellen Bild, mit Hinweiszeile (Akku, Verbindung)
     [ $p -ge 0 ] || [ "$oben" = 1 ] && anzeigen_regulaer
     return 0
