@@ -31,7 +31,7 @@ MINUTE=5       # Weckzeit: so viele Minuten nach jeder vollen Stunde
 AKKU_WARNUNG=15
 ALT_STUNDEN=3  # Hinweis, wenn das Bild auf dem Server aelter ist (GitHub erneuert nicht)
 RUHE_VON=23    # Nachtruhe (Ortszeit): von RUHE_VON bis RUHE_BIS Uhr nicht aufwachen (Akku);
-RUHE_BIS=5     #   die Nachtseite bleibt so lange stehen. RUHE_VON="" schaltet das ab.
+RUHE_BIS=6     #   die Nachtseite bleibt so lange stehen. RUHE_VON="" schaltet das ab.
 # Ortszeit fuer die Nachtruhe (POSIX-Angabe, braucht keine Zeitzonen-Dateien): Mitteleuropa
 ZONE="CET-1CEST,M3.5.0,M10.5.0/3"
 

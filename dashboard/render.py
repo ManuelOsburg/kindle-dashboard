@@ -56,7 +56,8 @@ def main(argv: list[str] | None = None) -> int:
     ort, anz = cfg["ort"], cfg.get("anzeige", {})
     breite, hoehe = anz.get("breite", 758), anz.get("hoehe", 1024)
     tage = anz.get("tage", 4)
-    nacht_von, nacht_bis = anz.get("nacht_von", 21), anz.get("nacht_bis", 6)
+    nacht_von, nacht_bis = anz.get("nacht_von", 22), anz.get("nacht_bis", 6)
+    vorlauf = anz.get("vorlauf", 20)
     cache = Path(cfg.get("cache", HIER / "cache"))
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -225,7 +226,10 @@ def main(argv: list[str] | None = None) -> int:
     morgen = seiten[0] if nach_mitternacht else (seiten[1] if len(seiten) > 1 else None)
     speichern(nachtseite(seiten[0], breite, hoehe, morgen), out / "nacht.png")
 
-    nachts = jetzt.hour >= nacht_von or jetzt.hour < nacht_bis
+    # Tag oder Nacht nach der Zeit, zu der der Kindle das Bild holt (Rendern :45, Abruf :05):
+    # das Bild von 21:45 holt er um 22:05 und zeigt es in der Nachtruhe bis 6:05.
+    anzeige = jetzt + timedelta(minutes=vorlauf)
+    nachts = anzeige.hour >= nacht_von or anzeige.hour < nacht_bis
     shutil.copyfile(out / ("nacht.png" if nachts else "tag0.png"), out / "aktuell.tmp.png")
     (out / "aktuell.tmp.png").replace(out / "aktuell.png")
     status["veraltet"] = sorted(set(veraltet))
