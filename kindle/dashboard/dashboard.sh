@@ -29,7 +29,7 @@ SEITEN=4       # Anzahl der Tagesseiten tag0.png ... tag3.png
 WACH=120       # Sekunden wach nach Druck auf die Ein/Aus-Taste (jede Beruehrung verlaengert)
 MINUTE=5       # Weckzeit: so viele Minuten nach jeder vollen Stunde
 AKKU_WARNUNG=15
-LICHT=0        # Frontlicht-Stufe (powerd flIntensity) solange das Dashboard laeuft; "" = nicht anfassen
+LICHT=0        # Frontlicht-Stufe (powerd flIntensity) beim stuendlichen Aufwachen; "" = nicht anfassen
 ALT_STUNDEN=3  # Hinweis, wenn das Bild auf dem Server aelter ist (GitHub erneuert nicht)
 RUHE_VON=23    # Nachtruhe (Ortszeit): von RUHE_VON bis RUHE_BIS Uhr nicht aufwachen (Akku);
 RUHE_BIS=6     #   die Nachtseite bleibt so lange stehen. RUHE_VON="" schaltet das ab.
@@ -49,13 +49,15 @@ kabel() {
 # Schreibt nie, solange ein Kabel steckt (der PC koennte gleichzeitig auf den Speicher zugreifen)
 log() { kabel || echo "$(date '+%d.%m. %H:%M:%S') $*" >>"$LOG"; }
 
-# Frontlicht: beim Start die eingestellte Stufe merken und auf LICHT setzen (sonst geht es
-# bei jedem Aufwachen an), vor jedem Neustart zuruecksetzen (powerd merkt sich die Stufe).
+# Frontlicht: Die beim Start eingestellte Stufe (LICHT_ALT) gilt, wenn man den Kindle per
+# Taste weckt. Vor dem Schlafen auf LICHT (0), damit es beim stuendlichen Aufwachen aus bleibt.
+# Vor jedem Neustart zurueck auf LICHT_ALT (powerd merkt sich die Stufe).
 LICHT_ALT=""
-licht_setzen() {
-    [ -n "$LICHT" ] || return 0
-    LICHT_ALT=$(lipc-get-prop com.lab126.powerd flIntensity 2>/dev/null)
+licht_merken() { LICHT_ALT=$(lipc-get-prop com.lab126.powerd flIntensity 2>/dev/null); }
+licht_dunkel() {
+    [ -n "$LICHT" ] && [ -n "$LICHT_ALT" ] || return 0   # ohne gemerkte Stufe nichts aendern
     lipc-set-prop com.lab126.powerd flIntensity "$LICHT" 2>/dev/null
+    return 0
 }
 licht_zurueck() {
     [ -n "$LICHT_ALT" ] && lipc-set-prop com.lab126.powerd flIntensity "$LICHT_ALT" 2>/dev/null
@@ -256,6 +258,7 @@ schlafen() {
         echo "$ziel" >"$r/wakealarm"
     done
     log "schlafe bis $(date -d "@$ziel" '+%H:%M' 2>/dev/null || echo "$ziel"), Akku $(akku) %"
+    licht_dunkel
     sync
     t0=$(date +%s)
     echo mem >/sys/power/state
@@ -398,7 +401,7 @@ lipc-set-prop com.lab126.powerd preventScreenSaver 1 2>/dev/null
 eips 2 38 "Dashboard: hole Bilder ..." >/dev/null 2>&1
 holen
 log "vorher: $(licht_info)"
-licht_setzen
+licht_merken
 stop framework >/dev/null 2>&1
 stop pillow >/dev/null 2>&1
 sleep 1
@@ -416,6 +419,7 @@ while :; do
             anzeigen_regulaer
             ;;
         taste)
+            licht_zurueck            # wer den Kindle weckt, bekommt sein gewohntes Licht
             blaettern
             # Ist die Weckzeit waehrend des Blaetterns verstrichen, jetzt aktualisieren
             if [ "$(cat /sys/class/rtc/rtc0/since_epoch)" -ge "$ziel" ]; then
