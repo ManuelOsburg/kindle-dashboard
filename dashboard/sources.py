@@ -232,13 +232,16 @@ class Zeitraum:
 
 
 def ferien_feiertage(region: str, start: date, cache_dir: Path, ferien_laender: list[str] | None = None):
-    """Feiertage (region) und Schulferien (ferien_laender, sonst region) von openholidaysapi.org,
-    z. B. region='DE-SN'."""
+    """Feiertage und Schulferien von openholidaysapi.org, z. B. region='DE-SN'.
+    Schulferien fuer ferien_laender (sonst region); Feiertage fuer region und dieselben Laender
+    (jeder Zeitraum traegt sein Land; angezeigt werden nur die Feiertage von region, die anderen
+    dienen dazu, Ferienbeginn und -ende auf die tatsaechlich freien Tage auszudehnen)."""
     ergebnis: list[Zeitraum] = []
     abrufe = []
     von, bis = start - timedelta(days=40), start + timedelta(days=60)
-    auftraege = [("PublicHolidays", False, region)]
-    auftraege += [("SchoolHolidays", True, land) for land in (ferien_laender or [region])]
+    ferien = ferien_laender or [region]
+    auftraege = [("PublicHolidays", False, land) for land in [region] + [l for l in ferien if l != region]]
+    auftraege += [("SchoolHolidays", True, land) for land in ferien]
     for art, schul, land in auftraege:
         # Dateiname wie bisher fuer das eigene Land, damit der vorhandene Cache weiter passt
         datei = f"{art.lower()}.json" if land == region else f"{art.lower()}-{land.lower()}.json"

@@ -16,6 +16,7 @@ import logging
 import shutil
 import sys
 import tomllib
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -42,6 +43,28 @@ def speichern(img, ziel: Path) -> None:
 
 def titel_fuer(i: int, datum) -> str:
     return {0: "Heute", 1: "Morgen"}.get(i, WOCHENTAGE[datum.weekday()])
+
+
+# einzelne schulfreie Tage heissen je nach Land anders
+FERIEN_NAMEN = {"Unterrichtsfreier Tag": "Schulfrei", "Schulfreier Tag": "Schulfrei"}
+
+
+def ferien_effektiv(ferien, feiertage):
+    """Ferien auf die tatsaechlich freien Tage ausdehnen: Beginn rueckwaerts und Ende vorwaerts
+    ueber Wochenenden und Feiertage des jeweiligen Landes. So sind z. B. "Mo 1.2. bis Sa 6.2."
+    und "Sa 30.1. bis So 7.2." gleich. Einzelne freie Tage bleiben, wie sie sind ("am 7.5.")."""
+    def frei(tag, land):
+        return tag.weekday() >= 5 or any(f.land == land and f.beginn <= tag <= f.ende for f in feiertage)
+    ergebnis = []
+    for z in ferien:
+        b, e = z.beginn, z.ende
+        if b != e:
+            while frei(b - timedelta(days=1), z.land):
+                b -= timedelta(days=1)
+            while frei(e + timedelta(days=1), z.land):
+                e += timedelta(days=1)
+        ergebnis.append(replace(z, beginn=b, ende=e, name=FERIEN_NAMEN.get(z.name, z.name)))
+    return ergebnis
 
 
 def ferientext(d, ferien, laender: list[str]) -> list[str]:
@@ -151,10 +174,13 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as e:  # noqa: BLE001
             log.error("Ferien/Feiertage: %s", e)
 
+    feiertage = [z for z in zeitraeume if not z.schulferien]
+    ferien = ferien_effektiv([z for z in zeitraeume if z.schulferien], feiertage)
+
     def kalendertext(d) -> str:
-        teile = [z.name for z in zeitraeume if not z.schulferien and z.beginn <= d <= z.ende]
-        teile += ferientext(d, [z for z in zeitraeume if z.schulferien],
-                            ort.get("ferien_laender") or [ort.get("bundesland", "")])
+        teile = [z.name for z in feiertage
+                 if z.land == ort.get("bundesland") and z.beginn <= d <= z.ende]
+        teile += ferientext(d, ferien, ort.get("ferien_laender") or [ort.get("bundesland", "")])
         return " · ".join(teile)
 
     # Mittelteil der Tagesseite: "wetter" (48-Stunden-Verlauf) oder "termine" (Kalender)
