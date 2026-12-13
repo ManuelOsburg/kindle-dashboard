@@ -107,25 +107,6 @@ akku() {
     echo "${a%%%*}"
 }
 
-# Diagnose (nur lesen): Zustand der Status-Lampe(n) ins Log, z. B. "LED nach Abruf: name=255[none]".
-# Anlass: gruene Lampe leuchtete ohne Kabel minutenlang (2026-12-12), Ursache unbekannt.
-led_log() {
-    z=""
-    for l in /sys/class/leds/*; do
-        [ -d "$l" ] || continue
-        z="$z ${l##*/}:"
-        # brightness blieb bei allen Messungen 15; daher auch die Werte des Geraets
-        # (manual_mode, flash_param, ctrl laut Lampen-Test vom 12.12.)
-        for f in "$l"/brightness "$l"/device/manual_mode "$l"/device/flash_param "$l"/device/ctrl; do
-            [ -f "$f" ] && [ -r "$f" ] || continue
-            v=$(head -c 80 "$f" 2>/dev/null | tr '\n' ' ' | sed 's/ *$//')
-            z="$z ${f##*/}=${v:-?}"
-        done
-    done
-    pzust=$(lipc-get-prop com.lab126.powerd state 2>/dev/null)   # nicht p: das ist die Seite
-    log "LED $1:${z:- keine unter /sys/class/leds} powerd=${pzust:-?}"
-}
-
 wecker_aus() { for r in $RTCS; do echo 0 >"$r/wakealarm" 2>/dev/null; done; }
 
 # --- Bilder holen -----------------------------------------------------------------
@@ -187,7 +168,6 @@ holen() {
         BILD_ALT=$(bild_alter "$BILD/aktuell.png")
     fi
     log "geholt: $n Bilder, $fehler Fehler (WLAN $ws nach $i s)${meldung:+ - $meldung}"
-    led_log "nach Abruf"
 }
 
 # Alter eines Bildes in Stunden laut Dateizeit (curl -R: Last-Modified des Servers);
@@ -249,7 +229,6 @@ schlafen() {
         echo "$ziel" >"$r/wakealarm"
     done
     log "schlafe bis $(date -d "@$ziel" '+%H:%M' 2>/dev/null || echo "$ziel"), Akku $(akku) %"
-    led_log "vor Schlaf"
     sync
     t0=$(date +%s)
     echo mem >/sys/power/state
@@ -264,7 +243,6 @@ schlafen() {
     fi
     wecker_aus
     log "aufgewacht nach $dauer s: $WECKGRUND (rc=$rc)"
-    led_log "nach Aufwachen"
     if [ "$WECKGRUND" = fehler ] && [ "$dauer" -lt 5 ]; then
         # Schlafen ging nicht (z. B. USB angeschlossen) - kurz warten statt im Kreis zu laufen
         sleep 60
@@ -320,10 +298,12 @@ blaettern() {
         kabel && kabel_ende
         if taste_gedrueckt; then
             log "Ein/Aus-Taste - zurueck in den Schlaf"
-            # Diagnose gruene Lampe: reagiert powerd auf die Taste? (kostet 3 s)
-            led_log "Taste"
+            # Nach jedem Tastendruck stellt ein anderer Dienst (vermutlich powerd) die
+            # Status-Lampe um (Log 12.12.: max77696-leds.0 manual_mode 0->1, flash_param
+            # 15,0,0 -> 0,15,0 innerhalb von 3 s). Ohne Warten ging das Geraet mitten darin
+            # schlafen und die gruene Lampe leuchtete minutenlang; mit 3 s Warten trat das
+            # am 12./13.12. nicht mehr auf.
             sleep 3
-            led_log "Taste +3 s"
             break
         fi
         for e in $(beruehrungen); do
@@ -369,7 +349,6 @@ blaettern() {
     kill -9 $TPID 2>/dev/null
     exec 3<&-
     log "blaettern beendet: $runden Durchlaeufe, $tipps Beruehrungen, Seite $p"
-    led_log "nach Blaettern"
     # zurueck zum aktuellen Bild, mit Hinweiszeile (Akku, Verbindung)
     [ $p -ge 0 ] || [ "$oben" = 1 ] && anzeigen_regulaer
     return 0
