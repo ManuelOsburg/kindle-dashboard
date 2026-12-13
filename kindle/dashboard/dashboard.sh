@@ -29,6 +29,7 @@ SEITEN=4       # Anzahl der Tagesseiten tag0.png ... tag3.png
 WACH=120       # Sekunden wach nach Druck auf die Ein/Aus-Taste (jede Beruehrung verlaengert)
 MINUTE=5       # Weckzeit: so viele Minuten nach jeder vollen Stunde
 AKKU_WARNUNG=15
+LICHT=0        # Frontlicht-Stufe (powerd flIntensity) solange das Dashboard laeuft; "" = nicht anfassen
 ALT_STUNDEN=3  # Hinweis, wenn das Bild auf dem Server aelter ist (GitHub erneuert nicht)
 RUHE_VON=23    # Nachtruhe (Ortszeit): von RUHE_VON bis RUHE_BIS Uhr nicht aufwachen (Akku);
 RUHE_BIS=6     #   die Nachtseite bleibt so lange stehen. RUHE_VON="" schaltet das ab.
@@ -48,8 +49,32 @@ kabel() {
 # Schreibt nie, solange ein Kabel steckt (der PC koennte gleichzeitig auf den Speicher zugreifen)
 log() { kabel || echo "$(date '+%d.%m. %H:%M:%S') $*" >>"$LOG"; }
 
+# Frontlicht: beim Start die eingestellte Stufe merken und auf LICHT setzen (sonst geht es
+# bei jedem Aufwachen an), vor jedem Neustart zuruecksetzen (powerd merkt sich die Stufe).
+LICHT_ALT=""
+licht_setzen() {
+    [ -n "$LICHT" ] || return 0
+    LICHT_ALT=$(lipc-get-prop com.lab126.powerd flIntensity 2>/dev/null)
+    lipc-set-prop com.lab126.powerd flIntensity "$LICHT" 2>/dev/null
+}
+licht_zurueck() {
+    [ -n "$LICHT_ALT" ] && lipc-set-prop com.lab126.powerd flIntensity "$LICHT_ALT" 2>/dev/null
+    return 0
+}
+# fuer das Log (Pruefung, ob das Licht wirklich aus ist)
+licht_info() {
+    lb=""
+    for lf in /sys/class/backlight/*/brightness; do
+        [ -r "$lf" ] || continue
+        ln=${lf%/brightness}
+        lb="$lb ${ln##*/}=$(cat "$lf" 2>/dev/null)"
+    done
+    echo "Licht $(lipc-get-prop com.lab126.powerd flIntensity 2>/dev/null), raw $(lipc-get-prop com.lab126.powerd flRawIntensity 2>/dev/null)$lb"
+}
+
 kabel_ende() {
     BEENDET=1
+    licht_zurueck
     wecker_aus
     eips -c >/dev/null 2>&1
     eips 2 10 "USB-Kabel erkannt - Dashboard beendet" >/dev/null 2>&1
@@ -65,6 +90,7 @@ trap 'abbruch' EXIT
 abbruch() {
     [ "$BEENDET" = 1 ] && return
     log "Skript unerwartet beendet - Neustart"   # log schreibt nicht, wenn ein Kabel steckt
+    licht_zurueck
     wecker_aus
     sync
     reboot
@@ -73,6 +99,7 @@ abbruch() {
 beenden() {
     BEENDET=1
     log "Beenden per Geste - Neustart"
+    licht_zurueck
     wecker_aus
     eips -c >/dev/null 2>&1
     eips 2 10 "Dashboard beendet - Kindle startet neu" >/dev/null 2>&1
@@ -242,7 +269,7 @@ schlafen() {
         WECKGRUND=timer
     fi
     wecker_aus
-    log "aufgewacht nach $dauer s: $WECKGRUND (rc=$rc)"
+    log "aufgewacht nach $dauer s: $WECKGRUND (rc=$rc), $(licht_info)"
     if [ "$WECKGRUND" = fehler ] && [ "$dauer" -lt 5 ]; then
         # Schlafen ging nicht (z. B. USB angeschlossen) - kurz warten statt im Kreis zu laufen
         sleep 60
@@ -370,6 +397,8 @@ lipc-set-prop com.lab126.powerd preventScreenSaver 1 2>/dev/null
 # war das WLAN nach "stop framework" 30 s lang nicht verbunden (Ursache ungeklaert)
 eips 2 38 "Dashboard: hole Bilder ..." >/dev/null 2>&1
 holen
+log "vorher: $(licht_info)"
+licht_setzen
 stop framework >/dev/null 2>&1
 stop pillow >/dev/null 2>&1
 sleep 1
