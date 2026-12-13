@@ -317,7 +317,8 @@ def _kopf(c: Leinwand, s: Seite, M: int, y: float) -> float:
     c.text(M + bt + 16, y + 46, c.kuerzen(datum, frei - bt - 16, dg), dg, False, DUNKEL)
     _mond_kopf(c, s, w - M, y + 44)
     if s.kalender:
-        c.text(M, y + 84, c.kuerzen(s.kalender, frei, 22, True), 22, True, DUNKEL)
+        # unter der Mondangabe: volle Breite (z. B. Ferien dreier Laender mit Kuerzeln)
+        c.text(M, y + 84, c.kuerzen(s.kalender, w - 2 * M, 22, True), 22, True, DUNKEL)
         return y + 104
     return y + 74
 

@@ -228,23 +228,29 @@ class Zeitraum:
     ende: date              # einschliesslich
     name: str
     schulferien: bool
+    land: str = ""          # z. B. "DE-ST"
 
 
-def ferien_feiertage(region: str, start: date, cache_dir: Path):
-    """Feiertage und Schulferien (openholidaysapi.org), z. B. region='DE-SN'."""
+def ferien_feiertage(region: str, start: date, cache_dir: Path, ferien_laender: list[str] | None = None):
+    """Feiertage (region) und Schulferien (ferien_laender, sonst region) von openholidaysapi.org,
+    z. B. region='DE-SN'."""
     ergebnis: list[Zeitraum] = []
     abrufe = []
     von, bis = start - timedelta(days=40), start + timedelta(days=60)
-    for art, schul in (("PublicHolidays", False), ("SchoolHolidays", True)):
-        a = abrufen(f"https://openholidaysapi.org/{art}", cache_dir / f"{art.lower()}.json",
-                    params={"countryIsoCode": region[:2], "subdivisionCode": region,
+    auftraege = [("PublicHolidays", False, region)]
+    auftraege += [("SchoolHolidays", True, land) for land in (ferien_laender or [region])]
+    for art, schul, land in auftraege:
+        # Dateiname wie bisher fuer das eigene Land, damit der vorhandene Cache weiter passt
+        datei = f"{art.lower()}.json" if land == region else f"{art.lower()}-{land.lower()}.json"
+        a = abrufen(f"https://openholidaysapi.org/{art}", cache_dir / datei,
+                    params={"countryIsoCode": land[:2], "subdivisionCode": land,
                             "validFrom": von.isoformat(), "validTo": bis.isoformat(),
                             "languageIsoCode": "DE"})
         abrufe.append(a)
         for e in json.loads(a.inhalt):
             name = next((n["text"] for n in e.get("name", []) if n.get("language") == "DE"), "")
             ergebnis.append(Zeitraum(date.fromisoformat(e["startDate"]), date.fromisoformat(e["endDate"]),
-                                     name, schul))
+                                     name, schul, land))
     return ergebnis, abrufe
 
 

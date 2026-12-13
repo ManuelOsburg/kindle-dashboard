@@ -14,6 +14,9 @@ uv_stadt = "Leipzig"
 luft_station = 1613
 # Feiertage und Schulferien (openholidaysapi.org): DE-SN = Sachsen
 bundesland = "DE-SN"
+# Schulferien dieser Laender in der Kopfzeile; abweichende Termine mit Kuerzel, z. B.
+# "Weihnachtsferien ab 21.12. (ST), 23.12. (SN, TH)". Ohne Eintrag: nur bundesland.
+ferien_laender = ["DE-SN", "DE-ST", "DE-TH"]
 
 [kalender]
 # Outlook: veroeffentlichter ICS-Link ("Kalender veroeffentlichen") und/oder Pfade zu .ics-Dateien.

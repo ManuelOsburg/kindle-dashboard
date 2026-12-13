@@ -16,7 +16,7 @@ import logging
 import shutil
 import sys
 import tomllib
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from himmel import berechnen as himmel_berechnen
@@ -42,6 +42,40 @@ def speichern(img, ziel: Path) -> None:
 
 def titel_fuer(i: int, datum) -> str:
     return {0: "Heute", 1: "Morgen"}.get(i, WOCHENTAGE[datum.weekday()])
+
+
+def ferientext(d, ferien, laender: list[str]) -> list[str]:
+    """Schulferien am Tag d (laufend oder in hoechstens 7 Tagen), je Land der erste Treffer.
+    Gleiche Termine werden zusammengefasst, abweichende mit Laenderkuerzel versehen, z. B.
+    ["Weihnachtsferien ab 21.12. (ST), 23.12. (SN, TH)"]."""
+    treffer = {}    # Land -> (Name, Art, Datum)
+    for z in sorted(ferien, key=lambda z: z.beginn):
+        if z.land in treffer:
+            continue
+        if z.beginn <= d <= z.ende:
+            treffer[z.land] = (z.name, "", None) if z.beginn == z.ende else (z.name, "bis", z.ende)
+        elif 0 < (z.beginn - d).days <= 7:
+            treffer[z.land] = (z.name, "am" if z.beginn == z.ende else "ab", z.beginn)
+    reihenfolge = {l: i for i, l in enumerate(laender)}
+    namen: dict[str, dict] = {}     # Name -> {(Art, Datum): [Laender]}
+    for land in sorted(treffer, key=lambda l: reihenfolge.get(l, 99)):
+        name, art, datum = treffer[land]
+        namen.setdefault(name, {}).setdefault((art, datum), []).append(land)
+    teile = []
+    for name, termine in namen.items():
+        stuecke, vorige_art = [], None
+        rang = {"": 0, "bis": 1}     # laufende zuerst, dann nach Datum
+        for (art, datum), ls in sorted(termine.items(),
+                                       key=lambda t: (rang.get(t[0][0], 2), t[0][1] or date.min)):
+            s = "" if datum is None else f"{datum.day}.{datum.month}."
+            if art and art != vorige_art:
+                s = f"{art} {s}"
+            vorige_art = art
+            if len(laender) > 1 and len(ls) < len(laender):
+                s = f"{s} ({', '.join(l.split('-')[-1] for l in ls)})".strip()
+            stuecke.append(s)
+        teile.append(f"{name} {', '.join(stuecke)}".strip())
+    return teile
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -110,7 +144,8 @@ def main(argv: list[str] | None = None) -> int:
             log.error("Luft: %s", e)
     if ort.get("bundesland"):
         try:
-            zeitraeume, abrufe = ferien_feiertage(ort["bundesland"], heute, cache)
+            zeitraeume, abrufe = ferien_feiertage(ort["bundesland"], heute, cache,
+                                                  ort.get("ferien_laender"))
             for a in abrufe:
                 merke("Ferien", a)
         except Exception as e:  # noqa: BLE001
@@ -118,13 +153,8 @@ def main(argv: list[str] | None = None) -> int:
 
     def kalendertext(d) -> str:
         teile = [z.name for z in zeitraeume if not z.schulferien and z.beginn <= d <= z.ende]
-        for z in sorted((z for z in zeitraeume if z.schulferien), key=lambda z: z.beginn):
-            if z.beginn <= d <= z.ende:
-                teile.append(z.name if z.beginn == z.ende else f"{z.name} bis {z.ende.day}.{z.ende.month}.")
-                break
-            if 0 < (z.beginn - d).days <= 7:
-                teile.append(f"{z.name} ab {z.beginn.day}.{z.beginn.month}.")
-                break
+        teile += ferientext(d, [z for z in zeitraeume if z.schulferien],
+                            ort.get("ferien_laender") or [ort.get("bundesland", "")])
         return " · ".join(teile)
 
     # Mittelteil der Tagesseite: "wetter" (48-Stunden-Verlauf) oder "termine" (Kalender)
