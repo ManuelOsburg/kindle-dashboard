@@ -7,10 +7,12 @@ name: Dashboard-Bilder
 
 on:
   schedule:
-    # zweimal pro Stunde (Minute 11 und 41, UTC), nicht zur vollen Stunde, weil GitHub
-    # geplante Laeufe dann haeufiger verzoegert oder auslaesst; faellt einer aus, ist das
-    # Bild trotzdem hoechstens eine Stunde alt, wenn der Kindle zu Minute 3 holt
-    - cron: "11,41 * * * *"
+    # Hauptanstoss: cron-job.org startet den Lauf zu Minute 45 per workflow_dispatch
+    # (GitHubs eigener Zeitplan lief anfangs gar nicht und ist oft verspaetet).
+    # Der Zeitplan hier ist nur Reserve: Minute 45 und 15 (UTC), nicht zur vollen Stunde,
+    # weil GitHub geplante Laeufe dann haeufiger verzoegert oder auslaesst.
+    # Der Kindle holt zu Minute 5 (MINUTE in dashboard.conf).
+    - cron: "15,45 * * * *"
   workflow_dispatch:        # Start von Hand (Actions > Dashboard-Bilder > Run workflow)
   push:
     branches: [main]
