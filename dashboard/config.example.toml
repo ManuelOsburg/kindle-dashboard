@@ -30,9 +30,9 @@ hoehe = 1024
 tage = 4          # Anzahl Tagesseiten zum Blaettern (0 = heute)
 nacht_von = 22    # ab dieser Stunde zeigt aktuell.png das Gute-Nacht-Bild
 nacht_bis = 6     # bis zu dieser Stunde
-vorlauf = 20      # Minuten vom Rendern (:45) bis zum Abruf am Kindle (:05); Tag/Nacht gilt
-                  # fuer die Abrufzeit. Der Kindle holt zuletzt um 22:05 (Nachtbild, gerendert
-                  # 21:45) und zuerst wieder um 6:05 (Tagbild, gerendert 5:45); RUHE_VON/RUHE_BIS.
+abruf_minute = 5  # der Kindle holt zu dieser Minute (MINUTE in dashboard.conf); Tag/Nacht gilt
+                  # fuer seinen naechsten Abruf. Er holt zuletzt um 22:05 (Nachtbild) und zuerst
+                  # wieder um 6:05 (Tagbild); RUHE_VON/RUHE_BIS in dashboard.sh.
 # Mittelteil der Tagesseiten: "wetter" (48-Stunden-Verlauf) oder "termine" (Kalender)
 mitte = "wetter"
 anziehen = false  # true: Anziehtipps anzeigen

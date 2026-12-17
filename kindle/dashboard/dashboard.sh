@@ -141,6 +141,7 @@ wecker_aus() { for r in $RTCS; do echo 0 >"$r/wakealarm" 2>/dev/null; done; }
 # --- Bilder holen -----------------------------------------------------------------
 QUELLE=$D/bilder
 HOLFEHLER=0
+HOLNEU=0       # Anzahl der beim letzten Abruf neu geholten Bilder
 LETZT_OK=""    # Uhrzeit des letzten erfolgreichen Abrufs (nur im Speicher)
 BILD_ALT=""    # Alter des Serverbildes beim letzten Abruf in Stunden
 
@@ -191,6 +192,7 @@ holen() {
         fi
     done
     HOLFEHLER=$fehler
+    HOLNEU=$n
     if [ $n -gt 0 ]; then
         LETZT_OK=$(date '+%H:%M')
         # beim Abruf messen (nicht beim Anzeigen: nachts liegt der letzte Abruf Stunden zurueck)
@@ -213,7 +215,8 @@ anzeigen_regulaer() {
     text=""
     if [ "$HOLFEHLER" -gt 0 ] && [ ! -s "$QUELLE/aktuell.png" ]; then
         text="Keine Verbindung zum Server"
-    elif [ "$HOLFEHLER" -gt 0 ]; then
+    elif [ "$HOLFEHLER" -gt 0 ] && [ "$HOLNEU" -eq 0 ]; then
+        # nichts Neues geholt (fehlt nur eine Blaetterseite, ist aktuell.png trotzdem frisch)
         if [ -n "$LETZT_OK" ]; then text="Keine neuen Daten seit $LETZT_OK"
         else text="Server nicht erreichbar - altes Bild"; fi
     elif [ -n "$SERVER" ] && [ -n "$BILD_ALT" ] && [ "$BILD_ALT" -ge "$ALT_STUNDEN" ]; then
@@ -421,8 +424,9 @@ while :; do
         taste)
             licht_zurueck            # wer den Kindle weckt, bekommt sein gewohntes Licht
             blaettern
-            # Ist die Weckzeit waehrend des Blaetterns verstrichen, jetzt aktualisieren
-            if [ "$(cat /sys/class/rtc/rtc0/since_epoch)" -ge "$ziel" ]; then
+            # Ist die Weckzeit waehrend des Blaetterns verstrichen (oder weniger als 60 s entfernt:
+            # schlafen() wuerde sie dann auf die naechste Stunde schieben), jetzt aktualisieren
+            if [ $(( $(cat /sys/class/rtc/rtc0/since_epoch) + 60 )) -ge "$ziel" ]; then
                 einstellungen
                 holen
                 anzeigen_regulaer

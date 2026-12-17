@@ -29,6 +29,14 @@ class Abruf:
     veraltet: bool
 
 
+def _pruefen(cache: Path, inhalt: bytes) -> None:
+    """Wirft ValueError, wenn der Inhalt nicht zum Dateityp passt (dann bleibt der alte Cache)."""
+    if cache.suffix == ".json":
+        json.loads(inhalt)
+    elif cache.suffix == ".ics" and b"BEGIN:VCALENDAR" not in inhalt[:2000]:
+        raise ValueError("kein iCalendar")
+
+
 def abrufen(url: str, cache: Path, params: dict | None = None,
             headers: dict | None = None, timeout: int = 20) -> Abruf:
     """Laedt eine URL. Bei Fehler wird der Cache verwendet (sofern vorhanden)."""
@@ -37,6 +45,7 @@ def abrufen(url: str, cache: Path, params: dict | None = None,
         r = requests.get(url, params=params, headers={**HEADERS, **(headers or {})},
                          timeout=timeout)
         r.raise_for_status()
+        _pruefen(cache, r.content)       # Wartungsseite o. ae. nicht als Cache speichern
         cache.parent.mkdir(parents=True, exist_ok=True)
         tmp = cache.with_suffix(cache.suffix + ".tmp")
         tmp.write_bytes(r.content)
@@ -215,7 +224,13 @@ def luft_uba(station: int, heute: date, cache_dir: Path):
         raise RuntimeError("Luftqualitaet: keine Daten")
     # Zeile: [Ende (MEZ), Gesamtindex, unvollstaendig, [Stoff-ID, Wert, Index, y], ...]
     z = zeilen[max(zeilen)]
-    ende = datetime.strptime(z[0], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone(timedelta(hours=1)))
+    # Ende der letzten Tagesstunde steht als "JJJJ-MM-TT 24:00:00" da (strptime kennt kein 24 Uhr)
+    tag, uhr = z[0].split()
+    if uhr.startswith("24:"):
+        ende = datetime.strptime(tag, "%Y-%m-%d") + timedelta(days=1)
+    else:
+        ende = datetime.strptime(z[0], "%Y-%m-%d %H:%M:%S")
+    ende = ende.replace(tzinfo=timezone(timedelta(hours=1)))
     stoffe = [k for k in z[3:] if isinstance(k, list) and len(k) >= 3]
     schlimmster = max(stoffe, key=lambda k: k[2], default=None)
     stoff = LUFT_STOFFE.get(int(schlimmster[0])) if schlimmster and schlimmster[2] > 0 else None
@@ -240,20 +255,29 @@ def ferien_feiertage(region: str, start: date, cache_dir: Path, ferien_laender: 
     abrufe = []
     von, bis = start - timedelta(days=40), start + timedelta(days=60)
     ferien = ferien_laender or [region]
+    fehler = 0
     auftraege = [("PublicHolidays", False, land) for land in [region] + [l for l in ferien if l != region]]
     auftraege += [("SchoolHolidays", True, land) for land in ferien]
     for art, schul, land in auftraege:
         # Dateiname wie bisher fuer das eigene Land, damit der vorhandene Cache weiter passt
         datei = f"{art.lower()}.json" if land == region else f"{art.lower()}-{land.lower()}.json"
-        a = abrufen(f"https://openholidaysapi.org/{art}", cache_dir / datei,
-                    params={"countryIsoCode": land[:2], "subdivisionCode": land,
-                            "validFrom": von.isoformat(), "validTo": bis.isoformat(),
-                            "languageIsoCode": "DE"})
+        try:
+            a = abrufen(f"https://openholidaysapi.org/{art}", cache_dir / datei,
+                        params={"countryIsoCode": land[:2], "subdivisionCode": land,
+                                "validFrom": von.isoformat(), "validTo": bis.isoformat(),
+                                "languageIsoCode": "DE"})
+            eintraege = json.loads(a.inhalt)
+        except Exception as err:  # noqa: BLE001 - ein Land ohne Daten soll die anderen nicht mitreissen
+            log.error("%s %s: %s", art, land, err)
+            fehler += 1
+            continue
         abrufe.append(a)
-        for e in json.loads(a.inhalt):
+        for e in eintraege:
             name = next((n["text"] for n in e.get("name", []) if n.get("language") == "DE"), "")
             ergebnis.append(Zeitraum(date.fromisoformat(e["startDate"]), date.fromisoformat(e["endDate"]),
                                      name, schul, land))
+    if fehler == len(auftraege):
+        raise RuntimeError("Feiertage/Ferien: kein Abruf erfolgreich")
     return ergebnis, abrufe
 
 
