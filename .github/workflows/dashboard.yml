@@ -33,7 +33,7 @@ jobs:
     timeout-minutes: 10
     environment:
       name: github-pages
-      url: ${{ steps.veroeffentlichen.outputs.page_url }}
+      url: ${{ steps.veroeffentlichen.outputs.page_url || steps.veroeffentlichen2.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
 
@@ -84,7 +84,19 @@ jobs:
         with:
           path: site
 
+      # Etwa jeder zehnte Lauf scheiterte hier sofort mit "No artifacts named github-pages
+      # were found", obwohl das Paket eine Sekunde vorher hochgeladen war (vermutlich noch
+      # nicht sichtbar). Dann 30 s warten und ein zweites Mal versuchen.
       - id: veroeffentlichen
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
+
+      - name: Warten vor zweitem Versuch
+        if: steps.veroeffentlichen.outcome == 'failure'
+        run: sleep 30
+
+      - id: veroeffentlichen2
+        if: steps.veroeffentlichen.outcome == 'failure'
         uses: actions/deploy-pages@v4
 
       # GitHub schaltet geplante Workflows in oeffentlichen Repos nach 60 Tagen ohne
